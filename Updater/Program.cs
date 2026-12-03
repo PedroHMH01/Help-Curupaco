@@ -1,14 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Reflection;
-using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Tasks;
@@ -146,6 +144,7 @@ namespace HelpGojo.Updater
     internal sealed class UpdaterContext : ApplicationContext
     {
         private readonly NotifyIcon _trayIcon;
+        private readonly Icon _trayIconImage;
         private readonly ToolStripMenuItem _checkMenuItem;
         private bool _isChecking;
 
@@ -167,7 +166,8 @@ namespace HelpGojo.Updater
             menu.Items.Add(exitMenuItem);
 
             _trayIcon = new NotifyIcon();
-            _trayIcon.Icon = CreateTrayIcon();
+            _trayIconImage = CreateTrayIcon();
+            _trayIcon.Icon = _trayIconImage;
             _trayIcon.Text = "Help Gojo Updater";
             _trayIcon.ContextMenuStrip = menu;
             _trayIcon.Visible = true;
@@ -180,6 +180,7 @@ namespace HelpGojo.Updater
         {
             _trayIcon.Visible = false;
             _trayIcon.Dispose();
+            _trayIconImage.Dispose();
             base.ExitThreadCore();
         }
 
@@ -234,34 +235,13 @@ namespace HelpGojo.Updater
 
         private static Icon CreateTrayIcon()
         {
-            IntPtr iconHandle = IntPtr.Zero;
-            using (var bitmap = new Bitmap(32, 32))
-            using (Graphics graphics = Graphics.FromImage(bitmap))
-            using (var background = new SolidBrush(Color.FromArgb(31, 41, 71)))
-            using (var foreground = new SolidBrush(Color.White))
-            using (var font = new Font("Segoe UI", 12, FontStyle.Bold, GraphicsUnit.Pixel))
-            using (var format = new StringFormat())
+            Icon icon = Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);
+            if (icon == null)
             {
-                graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                graphics.Clear(Color.Transparent);
-                graphics.FillEllipse(background, 1, 1, 30, 30);
-                format.Alignment = StringAlignment.Center;
-                format.LineAlignment = StringAlignment.Center;
-                graphics.DrawString("HG", font, foreground, new RectangleF(1, 1, 30, 30), format);
-
-                iconHandle = bitmap.GetHicon();
-                Icon result;
-                using (Icon borrowedIcon = Icon.FromHandle(iconHandle))
-                {
-                    result = (Icon)borrowedIcon.Clone();
-                }
-                DestroyIcon(iconHandle);
-                return result;
+                throw new InvalidOperationException("O ícone do Help Gojo não foi encontrado no executável.");
             }
+            return icon;
         }
-
-        [DllImport("user32.dll", SetLastError = true)]
-        private static extern bool DestroyIcon(IntPtr handle);
     }
 
     internal sealed class SyncResult

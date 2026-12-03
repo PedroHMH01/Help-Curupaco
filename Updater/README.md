@@ -11,7 +11,7 @@ Aplicativo de bandeja para Windows que verifica a branch `main` do repositório 
 - Mantém arquivos locais que não pertencem ao repositório. Também preserva um arquivo sincronizado se detectar que ele foi alterado localmente desde a sincronização anterior.
 - Na primeira sincronização, arquivos com o mesmo caminho do repositório são substituídos; arquivos extras são mantidos. Faça backup de edições existentes antes da primeira execução.
 - Salva o estado de sincronização em `%LOCALAPPDATA%\HelpGojoUpdater`, separado da pasta do projeto.
-- O ícone da bandeja é um monograma genérico “HG”.
+- O arquivo `HelpGojo.ico` é usado como ícone do executável e da bandeja; os arquivos PNG da extensão são derivados dele.
 
 ## Compilar
 
@@ -21,4 +21,4 @@ Em um Windows com o .NET Framework 4.8:
 .\Updater\build.ps1
 ```
 
-O executável será criado em `dist\HelpGojoUpdater.exe`. Execute-o para instalar e iniciar o atualizador. Para remover o início automático, exclua o valor `HelpGojoUpdater` em `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` e remova `%LOCALAPPDATA%\Programs\Help Gojo Updater`.
+O executável será criado em `dist\HelpGojoUpdater-NovoIcone.exe`. Execute-o para instalar e iniciar o atualizador. Para remover o início automático, exclua o valor `HelpGojoUpdater` em `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` e remova `%LOCALAPPDATA%\Programs\Help Gojo Updater`.
