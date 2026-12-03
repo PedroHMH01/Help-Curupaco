@@ -766,6 +766,244 @@ async function getNextfitBusinessIndicators(cadastroId) {
   };
 }
 
+function parseNextfitPayAmount(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value !== 'string' || !value.trim()) return null;
+  let normalized = value.trim().replace(/[^\d,.-]/g, '');
+  if (normalized.includes(',') && normalized.includes('.')) {
+    normalized = normalized.lastIndexOf(',') > normalized.lastIndexOf('.')
+      ? normalized.replace(/\./g, '').replace(',', '.')
+      : normalized.replace(/,/g, '');
+  } else {
+    normalized = normalized.replace(',', '.');
+  }
+  const amount = Number(normalized);
+  return Number.isFinite(amount) ? amount : null;
+}
+
+function nextfitPayAmount(value, aliases) {
+  const direct = parseNextfitPayAmount(value);
+  if (direct !== null) return direct;
+  const nested = pickApiValue(value, ...aliases) ?? deepFindValue(value, aliases);
+  return parseNextfitPayAmount(nested);
+}
+
+function nextfitPayMonthKey(value) {
+  if (typeof value !== 'string' && typeof value !== 'number') return null;
+  const text = String(value).trim();
+  const isoMonth = text.match(/^(\d{4})-(\d{2})/);
+  if (isoMonth) return `${isoMonth[1]}-${isoMonth[2]}`;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric',
+    month: '2-digit'
+  }).formatToParts(date);
+  const year = parts.find(part => part.type === 'year')?.value;
+  const month = parts.find(part => part.type === 'month')?.value;
+  return year && month ? `${year}-${month}` : null;
+}
+
+function nextfitPayItemsForPeriod(content, periodStart) {
+  let items = extractResponseItems(content);
+  if (!items.length && content && typeof content === 'object' && !Array.isArray(content)) {
+    items = [content];
+  }
+  const targetMonth = `${periodStart.getUTCFullYear()}-${String(periodStart.getUTCMonth() + 1).padStart(2, '0')}`;
+  let hasCompetence = false;
+  const matchingItems = [];
+  for (const item of items) {
+    const competence = pickApiValue(
+      item,
+      'Competencia',
+      'DataCompetencia',
+      'DataTransacao',
+      'DataReferencia',
+      'MesAno'
+    ) ?? deepFindValue(item, ['competencia', 'datatransacao', 'datareferencia']);
+    if (competence === undefined) continue;
+    hasCompetence = true;
+    if (nextfitPayMonthKey(competence) === targetMonth) matchingItems.push(item);
+  }
+  return hasCompetence ? matchingItems : items;
+}
+
+function nextfitPayMonthlyAmount(content, periodStart) {
+  const items = nextfitPayItemsForPeriod(content, periodStart);
+  const amounts = items
+    .map(item => nextfitPayAmount(item, ['ValorTotal', 'ValorRecuperado', 'Valor', 'Total']))
+    .filter(amount => amount !== null);
+  if (amounts.length) return amounts.reduce((total, amount) => total + amount, 0);
+  return nextfitPayAmount(content, ['ValorTotal', 'ValorRecuperado', 'Valor', 'Total']);
+}
+
+function nextfitPayReceiptMethods(content, periodStart) {
+  const items = nextfitPayItemsForPeriod(content, periodStart);
+  const amountAliases = [
+    'ValorTotal',
+    'ValorTransacionado',
+    'ValorRecebido',
+    'TotalRecebido',
+    'Valor'
+  ];
+  const countAliases = [
+    'QuantidadeTransacoes',
+    'TotalTransacoes',
+    'QuantidadeRecebimentos',
+    'Quantidade',
+    'Qtd'
+  ];
+  const methodAliases = [
+    'MetodoPagamento.Descricao',
+    'FormaPagamento.Descricao',
+    'MeioPagamento.Descricao',
+    'NomeMetodoPagamento',
+    'DescricaoMetodoPagamento',
+    'MetodoPagamento',
+    'FormaPagamento',
+    'MeioPagamento',
+    'TipoPagamento',
+    'Descricao',
+    'Nome',
+    'Metodo'
+  ];
+  const rows = items.map(item => {
+    let method = pickApiValue(item, ...methodAliases) ??
+      deepFindValue(item, ['metodopagamento', 'formapagamento', 'meiopagamento', 'metodo']);
+    if (method && typeof method === 'object') {
+      method = pickApiValue(method, 'Descricao', 'Nome', 'Sigla');
+    }
+    return {
+      method: typeof method === 'string' && method.trim() ? method.trim() : '',
+      amount: nextfitPayAmount(item, amountAliases),
+      count: nextfitPayAmount(item, countAliases)
+    };
+  });
+  if (!rows.length) {
+    const amount = nextfitPayAmount(content, amountAliases);
+    return amount === null ? [] : [{ method: 'Volume transacionado', amount, count: null }];
+  }
+
+  const namedRows = rows.filter(row => row.method);
+  if (!namedRows.length) {
+    const amounts = rows.map(row => row.amount).filter(amount => amount !== null);
+    const counts = rows.map(row => row.count).filter(count => count !== null);
+    return [{
+      method: 'Volume transacionado',
+      amount: amounts.length ? amounts.reduce((total, amount) => total + amount, 0) : null,
+      count: counts.length ? counts.reduce((total, count) => total + count, 0) : null
+    }];
+  }
+
+  const totalsByMethod = new Map();
+  for (const row of namedRows) {
+    const key = row.method.toLocaleLowerCase('pt-BR');
+    const total = totalsByMethod.get(key);
+    if (!total) {
+      totalsByMethod.set(key, { ...row });
+      continue;
+    }
+    if (row.amount !== null) total.amount = (total.amount || 0) + row.amount;
+    if (row.count !== null) total.count = (total.count || 0) + row.count;
+  }
+  return [...totalsByMethod.values()];
+}
+
+async function getNextfitPaySummary(cadastroId) {
+  const id = Number(cadastroId);
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    throw new Error('Selecione um cadastro válido antes de consultar o Next Fit Pay.');
+  }
+  const supportState = await chrome.storage.session.get(NEXTFIT_SUPPORT_KEY);
+  if (Number(supportState[NEXTFIT_SUPPORT_KEY]?.cadastroId) !== id) {
+    throw new Error('Selecione novamente o cadastro antes de consultar o Next Fit Pay.');
+  }
+
+  const period = getPreviousMonthPeriod();
+  let noNfpMarkerError = '';
+  try {
+    // This endpoint is present only for bases without Next Fit Pay.
+    const response = await requestSupportApi(
+      `${NEXTFIT_API}/ConfigPagtoOnline/RecuperarTabelaPrecoPayDisponivel`
+    );
+    await nextfitJson(response, 'Não foi possível verificar a configuração do Next Fit Pay');
+    return { usesNfp: false, period: period.label };
+  } catch (error) {
+    noNfpMarkerError = error.message || 'Não foi possível consultar a configuração do Next Fit Pay.';
+  }
+
+  const load = async (label, url) => {
+    try {
+      const response = await requestSupportApi(url);
+      const result = await nextfitJson(response, `Não foi possível consultar ${label}`);
+      return { data: apiContent(result, `A consulta de ${label} não foi concluída.`) };
+    } catch (error) {
+      return { error: error.message || `Não foi possível consultar ${label}.` };
+    }
+  };
+  const recoveryQuery = new URLSearchParams({
+    DataInicialStr: period.startString,
+    DataFinalStr: period.endString
+  });
+  const receiptsFilter = JSON.stringify([
+    {
+      property: 'DataTransacao',
+      operator: 'greaterOrEqual',
+      value: period.start.toISOString()
+    },
+    {
+      property: 'DataTransacao',
+      operator: 'lessOrEqual',
+      value: period.end.toISOString()
+    }
+  ]);
+  const receiptsQuery = new URLSearchParams({
+    page: '1',
+    limit: '30',
+    filter: receiptsFilter
+  });
+  const [availableBalance, collectionRecovery, futureBalance, receipts] = await Promise.all([
+    load('o saldo disponível', `${NEXTFIT_API}/ConfigPagtoOnline/RecuperarSaldoDisponivel`),
+    load(
+      'o valor recuperado pela inteligência de cobrança',
+      `${NEXTFIT_API}/IndicadorReceita/RecuperarIndicadorDadosReceitasRecuperadasComMotorCobranca?${recoveryQuery}`
+    ),
+    load('o saldo futuro', `${NEXTFIT_API}/ConfigPagtoOnline/RecuperarSaldoFuturoTotal`),
+    load(
+      'os recebimentos por método de pagamento',
+      `${NEXTFIT_API}/ReceberTransacao/RecuperarRecebimentosPorMetodoPagamento?${receiptsQuery}`
+    )
+  ]);
+  const metrics = {
+    availableBalance: availableBalance.error
+      ? availableBalance
+      : { data: nextfitPayAmount(availableBalance.data, ['SaldoDisponivel', 'Saldo', 'Valor']) },
+    collectionRecovery: collectionRecovery.error
+      ? collectionRecovery
+      : { data: nextfitPayMonthlyAmount(collectionRecovery.data, period.start) },
+    futureBalance: futureBalance.error
+      ? futureBalance
+      : { data: nextfitPayAmount(futureBalance.data, [
+        'SaldoFuturoTotal',
+        'SaldoFuturo',
+        'ValorTotal',
+        'Valor',
+        'Saldo'
+      ]) },
+    receiptsByMethod: receipts.error
+      ? receipts
+      : { data: nextfitPayReceiptMethods(receipts.data, period.start) }
+  };
+  const usesNfp = Object.values(metrics).some(metric => !metric.error) ? true : null;
+  return {
+    usesNfp,
+    period: period.label,
+    markerError: usesNfp === null ? noNfpMarkerError : '',
+    metrics
+  };
+}
+
 function findObservationModel(value, depth = 0) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || depth > 8) return null;
   if (
@@ -1211,6 +1449,8 @@ async function handleNextfitMessage(message, sender) {
       return getNextfitSdrData(message.cadastroId);
     case 'help-curupaco:nextfit:business-indicators:list':
       return getNextfitBusinessIndicators(message.cadastroId);
+    case 'help-curupaco:nextfit:pay:summary':
+      return getNextfitPaySummary(message.cadastroId);
     case 'help-curupaco:nextfit:observation:form':
       return getNextfitNewObservationData(message.cadastroId);
     case 'help-curupaco:nextfit:observation:create':

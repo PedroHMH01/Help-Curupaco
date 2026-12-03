@@ -72,6 +72,19 @@
             </div>
           </div>
           <div id="customer-metrics" class="customer-metrics" aria-live="polite"></div>
+          <details id="nextfit-pay-panel" class="nextfit-pay-panel">
+            <summary>
+              <span>Next Fit Pay</span>
+              <strong id="nextfit-pay-usage">Verificando…</strong>
+            </summary>
+            <div class="nextfit-pay-content">
+              <p id="nextfit-pay-period" class="muted"></p>
+              <p id="nextfit-pay-note" class="muted" hidden></p>
+              <dl id="nextfit-pay-metrics" class="nextfit-pay-metrics"></dl>
+              <p id="nextfit-pay-error" class="status error" role="status" hidden></p>
+              <button id="reload-nextfit-pay" class="secondary" type="button">Atualizar dados</button>
+            </div>
+          </details>
           <p id="price-status" class="status error" role="status" hidden></p>
           <p class="summary-note muted">Mensalidade mostra o valor com desconto da tabela para o Fit calculado; add-ons são exibidos quando disponíveis na fatura mais recente.</p>
         </section>

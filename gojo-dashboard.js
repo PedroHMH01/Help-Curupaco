@@ -28,6 +28,7 @@ let selectedBase = null;
 let searchSequence = 0;
 let selectionSequence = 0;
 let indicatorsRequestSequence = 0;
+let nextfitPayRequestSequence = 0;
 let observationRequestSequence = 0;
 let sdrRequestSequence = 0;
 let observationReadyCadastroId = null;
@@ -104,9 +105,11 @@ async function requireAuthentication(message = 'Sua sessão foi desconectada. En
   selectionSequence += 1;
   searchSequence += 1;
   indicatorsRequestSequence += 1;
+  nextfitPayRequestSequence += 1;
   observationRequestSequence += 1;
   resetObservationForm();
   resetBusinessIndicators('Conecte-se novamente');
+  resetNextfitPaySummary('Conecte-se novamente');
   document.getElementById('selected-view').hidden = true;
   loadSdrData();
   selectPanelTab('customer-tab', false);
@@ -684,6 +687,128 @@ async function loadBusinessIndicators() {
   }
 }
 
+function resetNextfitPaySummary(statusText = 'Carregando…') {
+  document.getElementById('nextfit-pay-usage').textContent = statusText;
+  document.getElementById('nextfit-pay-period').textContent = '';
+  document.getElementById('nextfit-pay-metrics').replaceChildren();
+  const note = document.getElementById('nextfit-pay-note');
+  if (note) {
+    note.textContent = '';
+    note.hidden = true;
+  }
+  const error = document.getElementById('nextfit-pay-error');
+  error.textContent = '';
+  error.hidden = true;
+}
+
+function appendNextfitPayMetric(container, label, result, renderValue) {
+  const row = document.createElement('div');
+  row.className = 'nextfit-pay-row';
+  const term = document.createElement('dt');
+  term.textContent = label;
+  const description = document.createElement('dd');
+  if (result?.error) {
+    description.textContent = 'Não disponível';
+    const error = document.createElement('small');
+    error.className = 'nextfit-pay-row-error';
+    error.textContent = result.error;
+    description.appendChild(error);
+  } else {
+    renderValue(description, result?.data);
+  }
+  row.append(term, description);
+  container.appendChild(row);
+}
+
+function renderNextfitPaySummary(result) {
+  const usage = document.getElementById('nextfit-pay-usage');
+  const period = document.getElementById('nextfit-pay-period');
+  const metricsElement = document.getElementById('nextfit-pay-metrics');
+  const note = document.getElementById('nextfit-pay-note');
+  const error = document.getElementById('nextfit-pay-error');
+  metricsElement.replaceChildren();
+  note.hidden = true;
+  error.hidden = true;
+  error.textContent = '';
+  period.textContent = result.period
+    ? `Recuperação e recebimentos: ${result.period}`
+    : '';
+
+  if (result.usesNfp === false) {
+    usage.textContent = 'Não';
+    note.textContent = 'Este cadastro não utiliza Next Fit Pay.';
+    note.hidden = false;
+    return;
+  }
+  if (result.usesNfp !== true) {
+    usage.textContent = 'Não verificado';
+    const details = [
+      result.markerError,
+      ...Object.values(result.metrics || {}).map(metric => metric.error)
+    ].filter(Boolean);
+    error.textContent = details.length
+      ? `Não foi possível confirmar o uso do Next Fit Pay: ${details.join(' · ')}`
+      : 'A API não retornou dados suficientes para confirmar o uso do Next Fit Pay.';
+    error.hidden = false;
+    return;
+  }
+
+  usage.textContent = 'Sim';
+  const currency = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+  const showMoney = (element, value) => {
+    element.textContent = typeof value === 'number' && Number.isFinite(value)
+      ? currency.format(value)
+      : 'Sem dados retornados';
+  };
+  const metrics = result.metrics || {};
+  appendNextfitPayMetric(metricsElement, 'Saldo disponível', metrics.availableBalance, showMoney);
+  appendNextfitPayMetric(metricsElement, 'Saldo futuro', metrics.futureBalance, showMoney);
+  appendNextfitPayMetric(metricsElement, 'Recuperado pela inteligência de cobrança', metrics.collectionRecovery, showMoney);
+  appendNextfitPayMetric(metricsElement, 'Recebimentos por método', metrics.receiptsByMethod, (element, rows) => {
+    if (!Array.isArray(rows) || !rows.length) {
+      element.textContent = 'Sem recebimentos no período';
+      return;
+    }
+    const list = document.createElement('ul');
+    list.className = 'nextfit-pay-method-list';
+    const countFormat = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 });
+    for (const row of rows) {
+      const item = document.createElement('li');
+      const amount = typeof row.amount === 'number' && Number.isFinite(row.amount)
+        ? currency.format(row.amount)
+        : 'valor não informado';
+      const count = typeof row.count === 'number' && Number.isFinite(row.count)
+        ? ` · ${countFormat.format(row.count)} transações`
+        : '';
+      item.textContent = `${row.method || 'Método não informado'}: ${amount}${count}`;
+      list.appendChild(item);
+    }
+    element.appendChild(list);
+  });
+}
+
+async function loadNextfitPaySummary() {
+  const cadastroId = selectedBase?.Id;
+  if (!cadastroId) {
+    resetNextfitPaySummary('Não selecionado');
+    return;
+  }
+  const requestId = ++nextfitPayRequestSequence;
+  resetNextfitPaySummary('Carregando…');
+  try {
+    const result = await send('pay:summary', { cadastroId });
+    if (requestId !== nextfitPayRequestSequence ||
+        Number(selectedBase?.Id) !== Number(cadastroId)) return;
+    renderNextfitPaySummary(result);
+  } catch (requestError) {
+    if (requestId !== nextfitPayRequestSequence) return;
+    renderNextfitPaySummary({
+      usesNfp: null,
+      markerError: requestError.message
+    });
+  }
+}
+
 function updateSelectedBase(base) {
   const normalizedBase = normalizeBaseRecord(base);
   const cadastroId = Number(normalizedBase.Id);
@@ -708,6 +833,7 @@ function updateSelectedBase(base) {
   renderCustomerMetrics(normalizedBase);
   renderInvoices(normalizedBase.FaturasRecentes || [], normalizedBase.FaturasErro || '');
   document.getElementById('selected-view').hidden = false;
+  loadNextfitPaySummary();
   loadSdrData();
 }
 
@@ -1178,6 +1304,8 @@ function renderMatches(bases, statusHandler = showStatus) {
 async function selectBase(base, statusHandler = showStatus) {
   const requestId = ++selectionSequence;
   indicatorsRequestSequence += 1;
+  nextfitPayRequestSequence += 1;
+  resetNextfitPaySummary();
   resetObservationForm();
   resetBusinessIndicators();
   document.getElementById('indicators-period').textContent = 'Indicadores do mês anterior';
@@ -1914,6 +2042,8 @@ sdrSearchInput.addEventListener('input', () => {
 document.getElementById('change-client').addEventListener('click', () => {
   selectionSequence += 1;
   indicatorsRequestSequence += 1;
+  nextfitPayRequestSequence += 1;
+  resetNextfitPaySummary('Nenhum cadastro selecionado');
   resetObservationForm();
   selectedBase = null;
   loadSdrData();
@@ -1923,6 +2053,10 @@ document.getElementById('change-client').addEventListener('click', () => {
 
 document.getElementById('reload-indicators').addEventListener('click', () => {
   loadBusinessIndicators();
+});
+
+document.getElementById('reload-nextfit-pay').addEventListener('click', () => {
+  loadNextfitPaySummary();
 });
 
 document.getElementById('reload-sdr').addEventListener('click', () => {

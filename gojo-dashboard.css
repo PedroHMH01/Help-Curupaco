@@ -110,6 +110,17 @@ button:disabled { cursor: wait; opacity: .6; }
 .customer-metric { min-width: 0; padding: 11px; border: 1px solid var(--border-card); border-radius: 9px; background: var(--surface-muted); }
 .customer-metric-label { display: block; margin-bottom: 6px; color: var(--muted-text); font-size: 11px; }
 .customer-metric-value { display: block; overflow-wrap: anywhere; font-size: 15px; }
+.nextfit-pay-panel { border: 1px solid var(--border-card); border-radius: 8px; background: var(--surface-muted); }
+.nextfit-pay-panel > summary { display: flex; justify-content: space-between; gap: 10px; padding: 9px 11px; cursor: pointer; font-size: 12px; }
+.nextfit-pay-panel > summary strong { color: var(--accent-text); }
+.nextfit-pay-panel[open] > summary { border-bottom: 1px solid var(--border-card); }
+.nextfit-pay-content { display: grid; gap: 8px; padding: 9px 11px 11px; }
+.nextfit-pay-metrics { display: grid; gap: 7px; margin: 0; }
+.nextfit-pay-row { display: grid; grid-template-columns: minmax(120px, .8fr) minmax(0, 1.2fr); gap: 10px; align-items: start; font-size: 11px; }
+.nextfit-pay-row dt { color: var(--muted-text); }
+.nextfit-pay-row dd { min-width: 0; margin: 0; text-align: right; overflow-wrap: anywhere; }
+.nextfit-pay-method-list { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; }
+.nextfit-pay-row-error { display: block; margin-top: 3px; color: var(--error-text); font-size: 10px; }
 .summary-note { font-size: 11px; }
 .business-indicators-panel { display: grid; gap: 10px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
 .business-indicators-panel .section-heading { align-items: center; }

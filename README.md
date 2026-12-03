@@ -12,6 +12,7 @@ Extensão para consultar informações de cadastro e faturas recentes da Next Fi
 - Identificação automática do telefone no cabeçalho ou no painel de informações do contato ("Recado e número de telefone") ao trocar de conversa; se o painel for aberto pela extensão, ele permanece aberto após a leitura.
 - Busca manual de cadastro por telefone com DDD ou por e-mail nas abas CSM e SDR.
 - Resumo em indicadores separados para mensalidade, Fit, modelo de operação, existência de add-ons, situação de risco e clientes ativos.
+- Resumo compacto do Next Fit Pay com status de uso, saldo disponível, saldo futuro, recuperação pela inteligência de cobrança e recebimentos por método no último mês fechado.
 - Indicadores mensais de ticket médio, clientes em risco, churn e lifetime (LT).
 - O lifetime é exibido em meses e dias, convertendo a fração decimal do mês com base em 30 dias e arredondando os dias para baixo.
 - Criação de observações **Perda**, **Ganha** e **Contato inicial** no cadastro Next Fit (tipo API `5`), com **Contato inicial** como opção padrão e textos iniciais específicos para cada tipo.
