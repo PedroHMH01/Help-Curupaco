@@ -3,10 +3,14 @@ const AGENT_EMAIL_KEY = 'helpCurupacoNextfitAgentEmail';
 const LOGIN_CREDENTIALS_KEY = 'helpCurupacoNextfitLoginCredentials';
 const NEXTFIT_SESSION_KEY = 'helpCurupacoNextfitSession';
 const WHATSAPP_ORIGIN = 'https://web.whatsapp.com';
-const GOOGLE_CALENDAR_URL_KEY = 'helpGojoGoogleCalendarUrl';
+const GOOGLE_CALENDAR_CONNECTED_KEY = 'helpGojoGoogleCalendarConnected';
+const GOOGLE_CALENDAR_ID_KEY = 'helpGojoGoogleCalendarId';
+const LAST_PANEL_TAB_KEY = 'helpGojoLastPanelTab';
+const THEME_KEY = 'helpGojoTheme';
 const OBSERVATION_PRESETS = {
   Perda: '📈 EXPANSÃO CS - @expansaosemsucesso\n\nMotivo:',
-  Ganha: '📈 EXPANSÃO CS - @expansaofinalizada\n\nNecessidade do cliente:\n\nTroca de plano: [Plano anterior] → [Novo plano]'
+  Ganha: '📈 EXPANSÃO CS - @expansaofinalizada\n\nNecessidade do cliente:\n\nTroca de plano: [Plano anterior] → [Novo plano]',
+  'Contato inicial': '📈 EXPANSÃO CS - @contatoiniciado'
 };
 
 if (window.parent !== window) document.body.classList.add('embedded');
@@ -15,7 +19,9 @@ const statusElement = document.getElementById('status');
 const loginView = document.getElementById('login-view');
 const workspaceView = document.getElementById('workspace-view');
 const matchesElement = document.getElementById('matches');
-const phoneInput = document.getElementById('client-phone');
+const searchInput = document.getElementById('client-phone');
+const sdrMatchesElement = document.getElementById('sdr-matches');
+const sdrSearchInput = document.getElementById('sdr-client-phone');
 let customerPhone = '';
 let conversationId = '';
 let selectedBase = null;
@@ -23,14 +29,37 @@ let searchSequence = 0;
 let selectionSequence = 0;
 let indicatorsRequestSequence = 0;
 let observationRequestSequence = 0;
+let sdrRequestSequence = 0;
 let observationReadyCadastroId = null;
-let googleCalendarUrl = '';
-let agendaLoaded = false;
+let googleCalendarToken = '';
+let googleCalendarId = '';
+let googleCalendars = [];
+let googleCalendarConnected = false;
 
 function showStatus(message, kind = '') {
   statusElement.textContent = message;
   statusElement.className = `status${kind ? ` ${kind}` : ''}`;
   statusElement.hidden = false;
+}
+
+function applyTheme(theme) {
+  const isDark = theme === 'dark';
+  document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
+  const toggle = document.getElementById('theme-toggle');
+  toggle.textContent = isDark ? 'Claro' : 'Escuro';
+  toggle.setAttribute('aria-label', isDark ? 'Ativar tema claro' : 'Ativar tema escuro');
+  toggle.setAttribute('aria-pressed', String(isDark));
+}
+
+function showSdrSearchStatus(message, kind = '') {
+  const status = document.getElementById('sdr-search-status');
+  status.textContent = message;
+  status.className = `status${kind ? ` ${kind}` : ''}`;
+  status.hidden = !message;
+}
+
+function activeSearchStatusHandler() {
+  return document.getElementById('sdr-panel').hidden ? showStatus : showSdrSearchStatus;
 }
 
 function clearStatus() {
@@ -79,6 +108,8 @@ async function requireAuthentication(message = 'Sua sessão foi desconectada. En
   resetObservationForm();
   resetBusinessIndicators('Conecte-se novamente');
   document.getElementById('selected-view').hidden = true;
+  loadSdrData();
+  selectPanelTab('customer-tab', false);
   workspaceView.hidden = true;
   loginView.hidden = false;
   showStatus(message, 'error');
@@ -100,6 +131,11 @@ function normalizedPhone(value) {
     phone = phone.slice(2);
   }
   return phone;
+}
+
+function normalizedSearchValue(value) {
+  const query = String(value || '').trim();
+  return /[^\d\s().+-]/.test(query) ? query : normalizedPhone(query);
 }
 
 function apiName(item) {
@@ -650,12 +686,450 @@ async function loadBusinessIndicators() {
 
 function updateSelectedBase(base) {
   const normalizedBase = normalizeBaseRecord(base);
+  const cadastroId = Number(normalizedBase.Id);
+  const adminLink = document.getElementById('access-admin');
+  if (Number.isSafeInteger(cadastroId) && cadastroId > 0) {
+    adminLink.href = `https://adm.nextfit.com.br/cliente/${cadastroId}/cliente-faturamento`;
+    adminLink.hidden = false;
+  } else {
+    adminLink.removeAttribute('href');
+    adminLink.hidden = true;
+  }
+  document.getElementById('access-system').disabled = false;
   document.getElementById('selected-name').textContent = apiName(normalizedBase);
+  const priceTableName = displayApiValue(normalizedBase.TabelaPrecoNome);
+  document.getElementById('selected-price-table').textContent = normalizedBase.TabelaPrecoNome
+    ? `Tabela de preço: ${priceTableName}`
+    : normalizedBase.TabelaPrecoNomeErro
+      ? `Tabela de preço indisponível: ${normalizedBase.TabelaPrecoNomeErro}`
+      : 'Tabela de preço não informada.';
   document.getElementById('selected-meta').textContent =
     `Cadastro ${normalizedBase.Id} · Unidade ${normalizedBase.CodigoUnidade}`;
   renderCustomerMetrics(normalizedBase);
   renderInvoices(normalizedBase.FaturasRecentes || [], normalizedBase.FaturasErro || '');
   document.getElementById('selected-view').hidden = false;
+  loadSdrData();
+}
+
+function renderSdrFields(container, value, emptyMessage) {
+  container.replaceChildren();
+  const fields = collectIndicatorFields(value)
+    .filter(field => field.label)
+    .slice(0, 100);
+  if (!fields.length) {
+    const label = document.createElement('dt');
+    label.textContent = 'Informação';
+    const empty = document.createElement('dd');
+    empty.textContent = emptyMessage;
+    container.append(label, empty);
+    return;
+  }
+  for (const field of fields) {
+    const label = document.createElement('dt');
+    label.textContent = indicatorFieldLabel(field.label);
+    const valueElement = document.createElement('dd');
+    valueElement.textContent = displayApiValue(field.value);
+    container.append(label, valueElement);
+  }
+}
+
+function renderSdrRecords(container, records, emptyMessage) {
+  container.replaceChildren();
+  if (!records.length) {
+    const empty = document.createElement('p');
+    empty.className = 'empty';
+    empty.textContent = emptyMessage;
+    container.appendChild(empty);
+    return;
+  }
+  for (const record of records) {
+    const details = document.createElement('details');
+    details.className = 'sdr-record';
+    const summary = document.createElement('summary');
+    const title = firstDefined(
+      record?.Nome,
+      record?.Observacao,
+      record?.Tipo,
+      record?.Status,
+      record?.DataCriacao,
+      record?.Id
+    );
+    const titleText = displayApiValue(title);
+    summary.textContent = titleText.length > 90 ? `${titleText.slice(0, 87)}…` : titleText;
+    details.appendChild(summary);
+    const fields = document.createElement('dl');
+    fields.className = 'sdr-fields';
+    renderSdrFields(fields, record, 'Nenhum detalhe disponível.');
+    details.appendChild(fields);
+    container.appendChild(details);
+  }
+}
+
+function sdrRecordValue(record, paths, aliases) {
+  return firstDefined(
+    pickNestedValue(record, ...paths),
+    deepFindValue(record, aliases)
+  );
+}
+
+function renderSdrOwners(container, owners, errorMessage = '') {
+  container.replaceChildren();
+  if (!owners.length) {
+    const empty = document.createElement('p');
+    empty.className = 'empty';
+    empty.textContent = errorMessage || 'Nenhum proprietário encontrado.';
+    container.appendChild(empty);
+    return;
+  }
+  for (const owner of owners) {
+    const card = document.createElement('article');
+    card.className = 'sdr-owner';
+    const fields = [
+      ['Nome', sdrRecordValue(owner, ['Nome', 'Dono.Nome', 'Proprietario.Nome'], ['nomedono', 'nomeproprietario', 'nome'])],
+      ['Número', sdrRecordValue(owner, ['Telefone', 'Celular', 'NumeroTelefone', 'Dono.Telefone'], ['telefone', 'celular', 'numerotelefone'])],
+      ['E-mail', sdrRecordValue(owner, ['Email', 'Dono.Email', 'Proprietario.Email'], ['email'])]
+    ];
+    for (const [label, value] of fields) {
+      const line = document.createElement('p');
+      const fieldLabel = document.createElement('strong');
+      fieldLabel.textContent = `${label}: `;
+      line.append(fieldLabel, document.createTextNode(displayApiValue(value)));
+      card.appendChild(line);
+    }
+    container.appendChild(card);
+  }
+}
+
+function sdrCodeValue(value) {
+  if (value && typeof value === 'object') {
+    return firstDefined(value.Id, value.Codigo, value.Value, value.IdTipo, value.CodigoTipo);
+  }
+  return value;
+}
+
+function sdrContractDate(value) {
+  return value === undefined || value === null || value === ''
+    ? 'Não informado'
+    : formatSdrDate(value);
+}
+
+function renderSdrContracts(container, contracts, errorMessage = '') {
+  container.replaceChildren();
+  if (!contracts.length) {
+    const empty = document.createElement('p');
+    empty.className = 'empty';
+    empty.textContent = errorMessage || 'Nenhum contrato encontrado.';
+    container.appendChild(empty);
+    return;
+  }
+  const contractTypes = new Map([
+    ['1', 'Primeiro contrato'],
+    ['2', 'Renovação'],
+    ['4', 'Cessão'],
+    ['6', 'Alterar licenças'],
+    ['7', 'Alteração de plano']
+  ]);
+  const contractStatuses = new Map([
+    ['3', 'Assinado'],
+    ['4', 'Cancelado']
+  ]);
+  for (const contract of contracts) {
+    const article = document.createElement('article');
+    article.className = 'sdr-record sdr-contract';
+    const heading = document.createElement('strong');
+    heading.className = 'sdr-contract-heading';
+    heading.textContent = `Contrato ${displayApiValue(contract?.Id)}`;
+    article.appendChild(heading);
+
+    const typeCode = sdrCodeValue(firstDefined(
+      contract?.Tipo,
+      pickNestedValue(contract, 'PreCadastro.TipoContrato')
+    ));
+    const statusCode = sdrCodeValue(contract?.Status);
+    const typeLabel = contractTypes.get(String(typeCode)) || displayApiValue(typeCode);
+    const statusLabel = contractStatuses.get(String(statusCode)) || displayApiValue(statusCode);
+    const meta = document.createElement('div');
+    meta.className = 'sdr-contract-meta';
+    for (const [label, value] of [['Tipo', typeLabel], ['Status', statusLabel]]) {
+      const item = document.createElement('span');
+      const itemLabel = document.createElement('small');
+      itemLabel.textContent = label;
+      const itemValue = document.createElement('strong');
+      itemValue.textContent = value;
+      item.append(itemLabel, itemValue);
+      meta.appendChild(item);
+    }
+    article.appendChild(meta);
+
+    const signersValue = firstDefined(contract?.Signatarios, pickNestedValue(contract, 'Signatarios'));
+    const signers = Array.isArray(signersValue) ? signersValue : signersValue ? [signersValue] : [];
+    const signerNames = signers.map(signer =>
+      sdrRecordValue(signer, ['Nome'], ['nome'])
+    ).filter(value => value !== undefined && value !== null && value !== '');
+    const signer = document.createElement('p');
+    signer.className = 'sdr-contract-signers';
+    signer.textContent = `Signatário${signerNames.length === 1 ? '' : 's'}: ${
+      signerNames.length ? signerNames.map(displayApiValue).join(', ') : 'Não informado'
+    }`;
+    article.appendChild(signer);
+
+    const footer = document.createElement('div');
+    footer.className = 'sdr-contract-footer';
+    const dates = document.createElement('div');
+    dates.className = 'sdr-contract-dates';
+    for (const [label, value] of [
+      ['Data de criação', sdrContractDate(contract?.DataCriacao)],
+      ['Data de assinatura', sdrContractDate(contract?.DataAssinatura)]
+    ]) {
+      const dateItem = document.createElement('div');
+      dateItem.className = 'sdr-contract-date';
+      const dateLabel = document.createElement('small');
+      dateLabel.textContent = label;
+      const dateValue = document.createElement('strong');
+      dateValue.textContent = value;
+      dateItem.append(dateLabel, dateValue);
+      dates.appendChild(dateItem);
+    }
+    footer.appendChild(dates);
+
+    const documentUrl = contract?.UrlDocAssinadoAutentique;
+    let signedLink;
+    try {
+      const url = new URL(documentUrl);
+      if (url.protocol === 'https:') {
+        signedLink = document.createElement('a');
+        signedLink.className = 'primary sdr-contract-link';
+        signedLink.href = url.href;
+        signedLink.target = '_blank';
+        signedLink.rel = 'noopener noreferrer';
+        signedLink.textContent = 'Abrir contrato assinado';
+      }
+    } catch {
+      signedLink = null;
+    }
+    if (!signedLink) {
+      signedLink = document.createElement('button');
+      signedLink.className = 'secondary sdr-contract-link';
+      signedLink.type = 'button';
+      signedLink.disabled = true;
+      signedLink.textContent = 'Contrato assinado indisponível';
+    }
+    footer.appendChild(signedLink);
+    article.appendChild(footer);
+    container.appendChild(article);
+  }
+}
+
+function renderSdrObservations(container, observations, errorMessage = '') {
+  container.replaceChildren();
+  if (!observations.length) {
+    const empty = document.createElement('p');
+    empty.className = 'empty';
+    empty.textContent = errorMessage || 'Nenhuma observação encontrada.';
+    container.appendChild(empty);
+    return;
+  }
+  for (const observation of observations) {
+    const text = sdrRecordValue(observation, ['Observacao'], ['observacao']);
+    const user = sdrRecordValue(
+      observation,
+      ['UsuarioCriacao.Nome'],
+      ['usuariocriacaonome', 'nomeusuariocriacao']
+    );
+    const date = sdrRecordValue(observation, ['DataCriacao'], ['datacriacao']);
+    const { firstParagraph, remainingText } = splitSdrObservationText(text);
+    const card = document.createElement('article');
+    card.className = 'sdr-record';
+    const preview = document.createElement('p');
+    preview.className = 'sdr-observation-preview';
+    preview.textContent = firstParagraph;
+    card.appendChild(preview);
+    const fields = document.createElement('dl');
+    fields.className = 'sdr-fields';
+    for (const [label, value] of [
+      ['Criado por', displayApiValue(user)],
+      ['Data de criação', date ? formatSdrDate(date) : 'Não informado']
+    ]) {
+      const fieldLabel = document.createElement('dt');
+      fieldLabel.textContent = label;
+      const fieldValue = document.createElement('dd');
+      fieldValue.textContent = value;
+      fields.append(fieldLabel, fieldValue);
+    }
+    card.appendChild(fields);
+    if (remainingText) {
+      const details = document.createElement('details');
+      details.className = 'sdr-observation-more';
+      const summary = document.createElement('summary');
+      summary.textContent = 'Ver restante da observação';
+      const remainder = document.createElement('p');
+      remainder.className = 'sdr-observation-content';
+      remainder.textContent = remainingText;
+      details.append(summary, remainder);
+      card.appendChild(details);
+    }
+    container.appendChild(card);
+  }
+}
+
+function splitSdrObservationText(value) {
+  const text = typeof value === 'string' ? value.trim() : displayApiValue(value);
+  const paragraphs = text.split(/\r?\n[ \t]*\r?\n+/).map(paragraph => paragraph.trim()).filter(Boolean);
+  return {
+    firstParagraph: paragraphs.shift() || 'Não informado',
+    remainingText: paragraphs.join('\n\n')
+  };
+}
+
+function parseSdrDate(value) {
+  if (typeof value !== 'string' && typeof value !== 'number') return null;
+  const text = String(value).trim();
+  const brazilianDate = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  const monthYear = text.match(/^(\d{1,2})\/(\d{4})$/);
+  const isoDate = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  let date;
+  if (brazilianDate) {
+    date = new Date(Number(brazilianDate[3]), Number(brazilianDate[2]) - 1, Number(brazilianDate[1]));
+  } else if (monthYear) {
+    date = new Date(Number(monthYear[2]), Number(monthYear[1]) - 1, 1);
+  } else if (isoDate) {
+    date = new Date(Number(isoDate[1]), Number(isoDate[2]) - 1, Number(isoDate[3]));
+  } else {
+    const parsedDate = new Date(value);
+    if (Number.isNaN(parsedDate.getTime())) return null;
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/Sao_Paulo',
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric'
+    }).formatToParts(parsedDate);
+    const part = type => Number(parts.find(item => item.type === type)?.value);
+    date = new Date(part('year'), part('month') - 1, part('day'));
+  }
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function formatSdrDate(value) {
+  const date = parseSdrDate(value);
+  if (!date) return displayApiValue(value);
+  return new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo' }).format(date);
+}
+
+function renderSdrData(result) {
+  const sections = [
+    ['loyalty', 'fidelidade'],
+    ['invoices', 'faturas'],
+    ['owners', 'proprietário'],
+    ['contracts', 'contratos'],
+    ['observations', 'observações']
+  ];
+  const errors = [];
+  for (const [key, label] of sections) {
+    if (result[key]?.error) errors.push(`${label}: ${result[key].error}`);
+  }
+
+  const loyalty = result.loyalty?.data;
+  const loyaltyDate = deepFindValue(loyalty, [
+    'DataFidelidade',
+    'DataFidelizacao',
+    'DataInicioFidelidade'
+  ]) ?? deepFindValue(loyalty, ['Fidelidade']);
+  const resolvedLoyaltyDate = loyaltyDate && typeof loyaltyDate === 'object'
+    ? deepFindValue(loyaltyDate, ['DataFidelidade', 'DataFidelizacao', 'DataInicio', 'DataInicioFidelidade'])
+    : loyaltyDate;
+  document.getElementById('sdr-loyalty-date').textContent = loyaltyDate === undefined
+    ? 'Não informado'
+    : formatSdrDate(resolvedLoyaltyDate ?? loyaltyDate);
+  if (result.loyalty?.error) {
+    document.getElementById('sdr-loyalty-date').textContent = 'Não disponível';
+  }
+
+  const invoices = result.invoices?.data || [];
+  const now = new Date();
+  now.setHours(0, 0, 0, 0);
+  const upcomingInvoices = invoices
+    .map(invoice => {
+      const dateValue = firstDefined(
+        invoice?.DataVencimento,
+        invoice?.DataProximaFatura,
+        invoice?.DataProximoFaturamento,
+        deepFindValue(invoice, ['datavencimento', 'dataproximafatura', 'dataproximofaturamento']),
+        invoice?.MesAno
+      );
+      return { invoice, dateValue, date: parseSdrDate(dateValue) };
+    })
+    .filter(item => item.date && item.date >= now)
+    .sort((first, second) => first.date - second.date);
+  const nextInvoice = upcomingInvoices[0];
+  document.getElementById('sdr-next-invoice-date').textContent = result.invoices?.error
+    ? 'Não disponível'
+    : nextInvoice ? formatSdrDate(nextInvoice.dateValue) : 'Em dia';
+  renderSdrOwners(
+    document.getElementById('sdr-owners'),
+    result.owners?.data || [],
+    result.owners?.error || 'Nenhum proprietário encontrado.'
+  );
+  renderSdrContracts(
+    document.getElementById('sdr-contracts'),
+    result.contracts?.data || [],
+    result.contracts?.error || 'Nenhum contrato encontrado.'
+  );
+  renderSdrObservations(
+    document.getElementById('sdr-observations'),
+    result.observations?.data || [],
+    result.observations?.error || 'Nenhuma observação encontrada.'
+  );
+  const status = document.getElementById('sdr-status');
+  status.className = `status${errors.length ? ' error' : ' success'}`;
+  status.textContent = errors.length
+    ? `Alguns dados não puderam ser carregados: ${errors.join(' · ')}`
+    : 'Dados SDR atualizados.';
+  status.hidden = false;
+}
+
+function resetSdrView(message = '') {
+  sdrRequestSequence += 1;
+  document.getElementById('sdr-description').textContent = selectedBase?.Id
+    ? `Cadastro ${selectedBase.Id}`
+    : 'Selecione um cadastro para consultar os dados.';
+  const status = document.getElementById('sdr-status');
+  status.className = 'status';
+  status.textContent = message;
+  status.hidden = !message;
+  document.getElementById('sdr-loyalty-date').textContent = message ? 'Carregando…' : 'Não informado';
+  document.getElementById('sdr-next-invoice-date').textContent = message ? 'Carregando…' : 'Não informado';
+  for (const id of ['sdr-owners', 'sdr-contracts', 'sdr-observations']) {
+    document.getElementById(id).replaceChildren();
+  }
+}
+
+async function loadSdrData() {
+  const cadastroId = selectedBase?.Id;
+  const description = document.getElementById('sdr-description');
+  const status = document.getElementById('sdr-status');
+  if (!cadastroId) {
+    resetSdrView();
+    return;
+  }
+  const requestId = ++sdrRequestSequence;
+  description.textContent = `Cadastro ${cadastroId}`;
+  status.className = 'status';
+  status.textContent = 'Carregando dados SDR…';
+  status.hidden = false;
+  document.getElementById('sdr-loyalty-date').textContent = 'Carregando…';
+  document.getElementById('sdr-next-invoice-date').textContent = 'Carregando…';
+  try {
+    const result = await send('sdr:list', { cadastroId });
+    if (requestId !== sdrRequestSequence || Number(selectedBase?.Id) !== Number(cadastroId)) return;
+    renderSdrData(result);
+  } catch (error) {
+    if (requestId !== sdrRequestSequence) return;
+    status.className = 'status error';
+    status.textContent = error.message;
+    status.hidden = false;
+    document.getElementById('sdr-loyalty-date').textContent = 'Não disponível';
+    document.getElementById('sdr-next-invoice-date').textContent = 'Não disponível';
+  }
 }
 
 function resetObservationForm() {
@@ -666,7 +1140,7 @@ function resetObservationForm() {
   prepareButton.textContent = 'Criar observação';
   document.getElementById('observation-form').hidden = true;
   document.getElementById('observation-form').reset();
-  document.getElementById('observation-text').value = OBSERVATION_PRESETS.Perda;
+  document.getElementById('observation-text').value = OBSERVATION_PRESETS['Contato inicial'];
   document.getElementById('observation-type').replaceChildren(
     new Option('Carregando…', '')
   );
@@ -676,30 +1150,32 @@ function resetObservationForm() {
   status.textContent = '';
 }
 
-function renderMatches(bases) {
-  matchesElement.replaceChildren();
-  if (!bases.length) {
-    const empty = document.createElement('p');
-    empty.className = 'empty';
-    empty.textContent = 'Nenhum cadastro encontrado para esse telefone.';
-    matchesElement.appendChild(empty);
-    return;
-  }
-  for (const base of bases) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'match-button';
-    const title = document.createElement('span');
-    title.textContent = apiName(base);
-    const details = document.createElement('small');
-    details.textContent = `Cadastro ${base.Id ?? ''} · Unidade ${base.CodigoUnidade ?? ''} · ${base.Email || ''}`;
-    button.append(title, details);
-    button.addEventListener('click', () => selectBase(base));
-    matchesElement.appendChild(button);
+function renderMatches(bases, statusHandler = showStatus) {
+  for (const container of [matchesElement, sdrMatchesElement]) {
+    container.replaceChildren();
+    if (!bases.length) {
+      const empty = document.createElement('p');
+      empty.className = 'empty';
+      empty.textContent = 'Nenhum cadastro encontrado para esse telefone ou e-mail.';
+      container.appendChild(empty);
+      continue;
+    }
+    for (const base of bases) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'match-button';
+      const title = document.createElement('span');
+      title.textContent = apiName(base);
+      const details = document.createElement('small');
+      details.textContent = `Cadastro ${base.Id ?? ''} · Unidade ${base.CodigoUnidade ?? ''} · ${base.Email || ''}`;
+      button.append(title, details);
+      button.addEventListener('click', () => selectBase(base, statusHandler));
+      container.appendChild(button);
+    }
   }
 }
 
-async function selectBase(base) {
+async function selectBase(base, statusHandler = showStatus) {
   const requestId = ++selectionSequence;
   indicatorsRequestSequence += 1;
   resetObservationForm();
@@ -707,62 +1183,112 @@ async function selectBase(base) {
   document.getElementById('indicators-period').textContent = 'Indicadores do mês anterior';
   clearStatus();
   selectedBase = base;
+  resetSdrView('Carregando dados SDR…');
   document.getElementById('selected-view').hidden = false;
   document.getElementById('selected-name').textContent = apiName(base);
+  document.getElementById('selected-price-table').textContent = 'Carregando tabela de preço…';
   document.getElementById('selected-meta').textContent =
     `Cadastro ${base.Id} · Unidade ${base.CodigoUnidade}`;
-  renderInvoices([]);
-  showStatus('Carregando dados financeiros do cadastro…');
+  document.getElementById('access-admin').removeAttribute('href');
+  document.getElementById('access-admin').hidden = true;
+  document.getElementById('access-system').disabled = true;
+  document.getElementById('customer-metrics').replaceChildren();
+  document.getElementById('summary-period').textContent = 'Carregando dados do cliente…';
+  const priceStatus = document.getElementById('price-status');
+  priceStatus.className = 'status';
+  priceStatus.textContent = 'Carregando dados do novo contato…';
+  priceStatus.hidden = false;
+  const invoiceList = document.getElementById('invoice-list');
+  invoiceList.replaceChildren();
+  const invoiceStatus = document.getElementById('invoice-status');
+  invoiceStatus.className = 'status';
+  invoiceStatus.textContent = 'Carregando faturas…';
+  invoiceStatus.hidden = false;
+  document.getElementById('indicators-period').textContent = 'Carregando indicadores…';
+  const indicatorsStatus = document.getElementById('indicators-status');
+  indicatorsStatus.className = 'status';
+  indicatorsStatus.textContent = 'Carregando indicadores…';
+  indicatorsStatus.hidden = false;
+  statusHandler('Carregando dados financeiros do cadastro…');
   try {
     const data = await send('dashboard:base:select', { cadastro: base, conversationId });
     if (requestId !== selectionSequence) return;
     selectedBase = data.base;
     updateSelectedBase(selectedBase);
     loadBusinessIndicators();
-    showStatus('Dados do cliente atualizados.', 'success');
+    statusHandler('Dados do cliente atualizados.', 'success');
   } catch (error) {
     if (requestId === selectionSequence) {
-      showStatus(error.message, 'error');
+      document.getElementById('selected-price-table').textContent = 'Tabela de preço não disponível.';
+      document.getElementById('summary-period').textContent = 'Dados financeiros indisponíveis.';
+      priceStatus.className = 'status error';
+      priceStatus.textContent = `Não foi possível carregar os dados do cadastro: ${error.message}`;
+      priceStatus.hidden = false;
+      invoiceStatus.className = 'status error';
+      invoiceStatus.textContent = `Não foi possível carregar as faturas: ${error.message}`;
+      invoiceStatus.hidden = false;
+      document.getElementById('indicators-period').textContent = 'Indicadores indisponíveis.';
+      statusHandler(error.message, 'error');
       resetBusinessIndicators('Não disponível');
+      indicatorsStatus.className = 'status error';
+      indicatorsStatus.textContent = 'Não foi possível carregar os indicadores.';
+      indicatorsStatus.hidden = false;
       for (const key of ['ticket', 'at-risk', 'churn', 'lifetime']) {
         const detail = document.getElementById(`indicator-${key}-detail`);
         if (detail) detail.textContent = error.message;
       }
     }
+  } finally {
+    if (requestId === selectionSequence) {
+      document.getElementById('access-system').disabled = false;
+    }
   }
 }
 
-async function searchBasesByPhone(value, { automatic = false } = {}) {
-  const phone = normalizedPhone(value);
+async function searchBases(value, {
+  automatic = false,
+  form = document.getElementById('search-form'),
+  statusHandler = showStatus
+} = {}) {
+  const query = normalizedSearchValue(value);
+  const isPhone = /^[\d\s().+-]+$/.test(query) && /^\d{10,13}$/.test(normalizedPhone(query));
+  const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(query);
   const requestId = ++searchSequence;
   matchesElement.replaceChildren();
-  if (!/^\d{10,13}$/.test(phone)) {
+  sdrMatchesElement.replaceChildren();
+  if (statusHandler === showSdrSearchStatus) showSdrSearchStatus('');
+  setBusy(document.getElementById('search-form'), false);
+  setBusy(document.getElementById('sdr-search-form'), false);
+  if (!isPhone && !isEmail) {
     if (automatic) {
-      showStatus('Não consegui identificar o telefone na conversa. Informe o telefone com DDD para pesquisar.');
+      statusHandler('Não consegui identificar o telefone na conversa. Informe o telefone com DDD para pesquisar.');
       return;
     }
-    throw new Error('Informe o telefone com DDD, somente números (ex.: 31989823532).');
+    throw new Error('Informe um telefone com DDD ou um e-mail válido.');
   }
-  phoneInput.value = phone;
-  const form = document.getElementById('search-form');
+  const searchValue = isPhone ? normalizedPhone(query) : query;
+  searchInput.value = searchValue;
+  sdrSearchInput.value = searchValue;
   setBusy(form, true, 'Buscando…');
-  if (automatic) showStatus(`Pesquisando o telefone ${phone}…`);
+  if (automatic) {
+    statusHandler(`Pesquisando ${isEmail ? 'o e-mail' : 'o telefone'} ${searchValue}…`);
+  }
   try {
-    const bases = await send('base:search', { phone });
+    const bases = await send('base:search', { query: searchValue });
     if (requestId !== searchSequence) return;
-    renderMatches(bases);
+    renderMatches(bases, statusHandler);
     if (bases.length === 1) {
-      await selectBase(bases[0]);
+      await selectBase(bases[0], statusHandler);
       return;
     }
-    showStatus(
+    statusHandler(
       bases.length
         ? `${bases.length} cadastros encontrados. Selecione a unidade correta.`
-        : 'Nenhum cadastro encontrado para esse telefone.',
+        : 'Nenhum cadastro encontrado para esse telefone ou e-mail.',
       bases.length ? 'success' : ''
     );
   } catch (error) {
-    if (requestId === searchSequence) showStatus(error.message, 'error');
+    if (requestId === searchSequence) statusHandler(error.message, 'error');
   } finally {
     if (requestId === searchSequence) setBusy(form, false);
   }
@@ -776,48 +1302,23 @@ function resetCustomerContext(phone, id) {
   indicatorsRequestSequence += 1;
   resetObservationForm();
   selectedBase = null;
+  loadSdrData();
   setBusy(document.getElementById('search-form'), false);
+  setBusy(document.getElementById('sdr-search-form'), false);
   document.getElementById('selected-view').hidden = true;
   matchesElement.replaceChildren();
-  phoneInput.value = customerPhone;
+  sdrMatchesElement.replaceChildren();
+  searchInput.value = customerPhone;
+  sdrSearchInput.value = customerPhone;
+  showSdrSearchStatus('');
   if (customerPhone && !workspaceView.hidden) {
-    searchBasesByPhone(customerPhone, { automatic: true });
+    searchBases(customerPhone, {
+      automatic: true,
+      statusHandler: activeSearchStatusHandler()
+    });
   } else if (!workspaceView.hidden) {
-    showStatus('Selecione uma conversa com um telefone visível ou informe o número do cliente.');
+    showStatus('Selecione uma conversa com telefone visível ou informe o telefone ou e-mail do cliente.');
   }
-}
-
-function getGoogleCalendarId(value) {
-  let sharedUrl;
-  try {
-    sharedUrl = new URL(String(value || '').trim());
-  } catch {
-    throw new Error('Cole um link válido do Google Calendar.');
-  }
-  if (
-    sharedUrl.protocol !== 'https:' ||
-    sharedUrl.hostname !== 'calendar.google.com' ||
-    sharedUrl.username ||
-    sharedUrl.password
-  ) {
-    throw new Error('O link precisa ser do domínio https://calendar.google.com/.');
-  }
-
-  let calendarId = sharedUrl.searchParams.get('src');
-  const encodedCalendarId = sharedUrl.searchParams.get('cid');
-  if (!calendarId && encodedCalendarId) {
-    const normalizedCalendarId = encodedCalendarId.replace(/-/g, '+').replace(/_/g, '/');
-    const paddedCalendarId = normalizedCalendarId.padEnd(Math.ceil(normalizedCalendarId.length / 4) * 4, '=');
-    try {
-      calendarId = atob(paddedCalendarId);
-    } catch {
-      throw new Error('O identificador do link está inválido. Copie novamente o link compartilhado da agenda.');
-    }
-  }
-  if (!calendarId || /[\u0000-\u001f]/.test(calendarId)) {
-    throw new Error('O link precisa conter um identificador de agenda em “cid=” ou “src=”.');
-  }
-  return calendarId;
 }
 
 function showAgendaStatus(message, kind = 'error') {
@@ -827,134 +1328,499 @@ function showAgendaStatus(message, kind = 'error') {
   status.hidden = !message;
 }
 
-function showCalendarSetup(inputValue = googleCalendarUrl) {
-  const form = document.getElementById('calendar-link-form');
-  const linkInput = document.getElementById('calendar-link');
-  form.hidden = false;
-  linkInput.value = inputValue;
-  document.getElementById('save-calendar-link').textContent = googleCalendarUrl
-    ? 'Salvar nova agenda'
-    : 'Conectar agenda';
-  document.getElementById('cancel-calendar-change').hidden = !googleCalendarUrl;
-  document.getElementById('change-google-calendar').hidden = true;
-  document.getElementById('disconnect-google-calendar').hidden = true;
-  document.getElementById('open-google-calendar').hidden = true;
-  document.getElementById('google-calendar').hidden = true;
-  document.getElementById('agenda-description').textContent = googleCalendarUrl
-    ? 'Cole o link da agenda que deseja usar.'
-    : 'Cole o link compartilhado para conectar sua agenda pela primeira vez.';
+function setCalendarConnectionUi(connected) {
+  googleCalendarConnected = connected;
+  document.getElementById('connect-google-calendar').textContent = connected
+    ? 'Reconectar Google'
+    : 'Entrar com Google';
+  document.getElementById('google-calendar-select-label').hidden = !connected;
+  document.getElementById('refresh-google-calendar').hidden = !connected;
+  document.getElementById('disconnect-google-calendar').hidden = !connected;
+  document.getElementById('agenda-description').textContent = connected
+    ? 'Agenda conectada à sua conta Google.'
+    : 'Entre com sua conta Google para carregar as agendas disponíveis.';
 }
 
-function showCalendarConnected() {
-  document.getElementById('calendar-link-form').hidden = true;
-  document.getElementById('cancel-calendar-change').hidden = true;
-  document.getElementById('change-google-calendar').hidden = false;
-  document.getElementById('disconnect-google-calendar').hidden = false;
-  const openLink = document.getElementById('open-google-calendar');
-  openLink.href = googleCalendarUrl;
-  openLink.hidden = false;
-  document.getElementById('google-calendar').hidden = !agendaLoaded;
-  document.getElementById('agenda-description').textContent =
-    'Agenda conectada. Se não carregar ou pedir acesso, abra-a diretamente no Google Calendar.';
+async function getGoogleAccessToken(interactive) {
+  const result = await chrome.identity.getAuthToken({ interactive });
+  const token = typeof result === 'string' ? result : result?.token;
+  if (typeof token !== 'string' || !token) {
+    throw new Error('O Google não retornou um token de acesso.');
+  }
+  googleCalendarToken = token;
+  return token;
 }
 
-function loadGoogleCalendar() {
-  const calendarId = getGoogleCalendarId(googleCalendarUrl);
-  const embedUrl = new URL('https://calendar.google.com/calendar/embed');
-  embedUrl.searchParams.set('src', calendarId);
-  embedUrl.searchParams.set('mode', 'DAY');
-  embedUrl.searchParams.set('ctz', 'America/Sao_Paulo');
-  embedUrl.searchParams.set('showTitle', '0');
-  embedUrl.searchParams.set('showNav', '1');
-  embedUrl.searchParams.set('showDate', '1');
-  embedUrl.searchParams.set('showTabs', '0');
-  embedUrl.searchParams.set('showPrint', '0');
-  embedUrl.searchParams.set('showCalendars', '0');
-  embedUrl.searchParams.set('showTz', '0');
-
-  const iframe = document.getElementById('google-calendar');
-  iframe.src = embedUrl.toString();
-  iframe.hidden = false;
-  agendaLoaded = true;
-}
-
-function selectPanelTab(showAgenda) {
-  const customerTab = document.getElementById('customer-tab');
-  const agendaTab = document.getElementById('agenda-tab');
-  const customerPanel = document.getElementById('customer-panel');
-  const agendaPanel = document.getElementById('agenda-panel');
-
-  customerTab.setAttribute('aria-selected', String(!showAgenda));
-  customerTab.tabIndex = showAgenda ? -1 : 0;
-  agendaTab.setAttribute('aria-selected', String(showAgenda));
-  agendaTab.tabIndex = showAgenda ? 0 : -1;
-  customerPanel.hidden = showAgenda;
-  agendaPanel.hidden = !showAgenda;
-  document.getElementById('panel-title').textContent = showAgenda ? 'Agenda' : 'Visão do cliente';
-
-  if (showAgenda && googleCalendarUrl && !agendaLoaded) {
-    try {
-      loadGoogleCalendar();
-    } catch (error) {
-      showAgendaStatus(`Não foi possível preparar a agenda: ${error.message}`);
+async function requestGoogleCalendarApi(url) {
+  let token = googleCalendarToken || await getGoogleAccessToken(false);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const response = await fetch(url, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    if (response.status === 401 && attempt === 0) {
+      await chrome.identity.removeCachedAuthToken({ token });
+      googleCalendarToken = '';
+      try {
+        token = await getGoogleAccessToken(false);
+      } catch {
+        throw new Error('A sessão do Google expirou. Clique em “Reconectar Google”.');
+      }
+      continue;
     }
+
+    const responseText = await response.text();
+    let data = {};
+    if (responseText) {
+      try {
+        data = JSON.parse(responseText);
+      } catch {
+        if (response.ok) throw new Error('O Google retornou uma resposta inválida para a agenda.');
+      }
+    }
+    if (!response.ok) {
+      const message = data.error?.message ||
+        `A API do Google Calendar respondeu com o código ${response.status}.`;
+      throw new Error(message);
+    }
+    return data;
+  }
+  throw new Error('Não foi possível renovar a sessão do Google.');
+}
+
+async function getGoogleCalendars() {
+  const calendars = [];
+  let pageToken = '';
+  do {
+    const url = new URL('https://www.googleapis.com/calendar/v3/users/me/calendarList');
+    url.searchParams.set('maxResults', '250');
+    if (pageToken) url.searchParams.set('pageToken', pageToken);
+    const page = await requestGoogleCalendarApi(url.toString());
+    calendars.push(...(page.items || []));
+    pageToken = page.nextPageToken || '';
+  } while (pageToken);
+  return calendars.sort((left, right) =>
+    Number(Boolean(right.primary)) - Number(Boolean(left.primary)) ||
+    String(left.summary || '').localeCompare(String(right.summary || ''), 'pt-BR')
+  );
+}
+
+function getLocalDayRange() {
+  const today = new Date();
+  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const end = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+  return { start: start.toISOString(), end: end.toISOString(), today };
+}
+
+function formatCalendarEventTime(event) {
+  if (event.start?.date) return 'Dia inteiro';
+  const start = new Date(event.start?.dateTime);
+  const end = new Date(event.end?.dateTime);
+  if (Number.isNaN(start.getTime())) return 'Horário não informado';
+  const formatter = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  const startText = formatter.format(start);
+  return Number.isNaN(end.getTime()) ? startText : `${startText}–${formatter.format(end)}`;
+}
+
+function formatCalendarDateTime(value) {
+  if (!value) return '';
+  if (value.date) {
+    const dateParts = value.date.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!dateParts) return `${value.date} (dia inteiro)`;
+    const date = new Date(Number(dateParts[1]), Number(dateParts[2]) - 1, Number(dateParts[3]));
+    return `${new Intl.DateTimeFormat('pt-BR', { dateStyle: 'long' }).format(date)} (dia inteiro)`;
+  }
+  const date = new Date(value.dateTime);
+  if (Number.isNaN(date.getTime())) return '';
+  const options = { dateStyle: 'short', timeStyle: 'short' };
+  if (value.timeZone) options.timeZone = value.timeZone;
+  return new Intl.DateTimeFormat('pt-BR', options).format(date);
+}
+
+function appendCalendarDetail(details, label, value) {
+  if (value === undefined || value === null || value === '') return;
+  const term = document.createElement('dt');
+  term.textContent = label;
+  const description = document.createElement('dd');
+  if (typeof value === 'string') {
+    description.textContent = value;
+  } else {
+    description.appendChild(value);
+  }
+  details.append(term, description);
+}
+
+function createCalendarLink(url, label) {
+  if (!url) return null;
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(url);
+  } catch {
+    return null;
+  }
+  if (parsedUrl.protocol !== 'https:') return null;
+  const link = document.createElement('a');
+  link.href = parsedUrl.toString();
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  link.textContent = label;
+  return link;
+}
+
+function getCalendarSchedulingInfo(description) {
+  if (typeof description !== 'string') return {};
+  const lines = description.split(/\r?\n/);
+  const scheduledBy = lines
+    .map(line => line.match(/^[ \t]*Agendado[ \t]+por[ \t]*::[ \t]*(.+?)[ \t]*$/i))
+    .find(Boolean)?.[1];
+  const hubspotUrl = lines
+    .map(line => line.match(/^[ \t]*Link[ \t]+Hubspot[ \t]*::[ \t]*(https:\/\/\S+)[ \t]*$/i))
+    .find(Boolean)?.[1];
+  return { scheduledBy, hubspotUrl };
+}
+
+function createCalendarSchedulingDetails(event) {
+  const { scheduledBy, hubspotUrl } = getCalendarSchedulingInfo(event.description);
+  if (!scheduledBy && !hubspotUrl) return null;
+  const details = document.createElement('dl');
+  details.className = 'calendar-event-scheduling';
+  appendCalendarDetail(details, 'Agendado por', scheduledBy);
+  if (hubspotUrl) {
+    const link = createCalendarLink(hubspotUrl, 'Abrir no HubSpot');
+    if (!link) {
+      appendCalendarDetail(details, 'Link Hubspot', 'Link inválido');
+    } else {
+      appendCalendarDetail(details, 'Link Hubspot', link);
+    }
+  }
+  return details;
+}
+
+function formatCalendarPerson(person) {
+  if (!person) return '';
+  return [person.displayName, person.email].filter(Boolean).join(' — ');
+}
+
+function createCalendarEventDetails(event) {
+  const disclosure = document.createElement('details');
+  disclosure.className = 'calendar-event-details';
+  const summary = document.createElement('summary');
+  summary.textContent = 'Ver todos os detalhes';
+  disclosure.appendChild(summary);
+  const details = document.createElement('dl');
+  details.className = 'calendar-event-detail-list';
+
+  appendCalendarDetail(details, 'Início', formatCalendarDateTime(event.start));
+  appendCalendarDetail(details, 'Término', formatCalendarDateTime(event.end));
+  appendCalendarDetail(details, 'Descrição', event.description);
+  appendCalendarDetail(details, 'Local', event.location);
+  appendCalendarDetail(details, 'Organizador', formatCalendarPerson(event.organizer));
+  appendCalendarDetail(details, 'Criado por', formatCalendarPerson(event.creator));
+
+  if (event.attendees?.length || event.attendeesOmitted) {
+    const attendees = document.createElement('ul');
+    attendees.className = 'calendar-event-attendees';
+    const responseLabels = {
+      accepted: 'Aceito',
+      declined: 'Recusado',
+      tentative: 'Talvez',
+      needsAction: 'Sem resposta'
+    };
+    for (const attendee of event.attendees) {
+      const item = document.createElement('li');
+      const name = formatCalendarPerson(attendee) || '(Convidado sem identificação)';
+      const response = responseLabels[attendee.responseStatus] || attendee.responseStatus;
+      const comment = attendee.comment ? ` — ${attendee.comment}` : '';
+      const additionalGuests = attendee.additionalGuests
+        ? ` (+${attendee.additionalGuests} acompanhante${attendee.additionalGuests === 1 ? '' : 's'})`
+        : '';
+      item.textContent = `${name}${response ? ` — ${response}` : ''}${attendee.optional ? ' (opcional)' : ''}${additionalGuests}${comment}`;
+      attendees.appendChild(item);
+    }
+    if (event.attendeesOmitted) {
+      const omitted = document.createElement('li');
+      omitted.textContent = 'A lista de convidados foi parcialmente omitida pelo Google.';
+      attendees.appendChild(omitted);
+    }
+    appendCalendarDetail(details, 'Convidados', attendees);
+  }
+
+  const conferenceLinks = (event.conferenceData?.entryPoints || [])
+    .map(entryPoint => {
+      const link = createCalendarLink(
+        entryPoint.uri,
+        entryPoint.label || entryPoint.type || 'Abrir reunião'
+      );
+      if (link && entryPoint.pin) link.textContent += ` (PIN: ${entryPoint.pin})`;
+      return link;
+    })
+    .filter(Boolean);
+  if (conferenceLinks.length) {
+    const list = document.createElement('ul');
+    list.className = 'calendar-event-links';
+    for (const link of conferenceLinks) {
+      const item = document.createElement('li');
+      item.appendChild(link);
+      list.appendChild(item);
+    }
+    appendCalendarDetail(details, 'Videoconferência', list);
+  } else if (event.hangoutLink) {
+    appendCalendarDetail(
+      details,
+      'Videoconferência',
+      createCalendarLink(event.hangoutLink, 'Entrar na reunião')
+    );
+  }
+
+  const statusLabels = {
+    confirmed: 'Confirmado',
+    tentative: 'Provisório',
+    cancelled: 'Cancelado'
+  };
+  appendCalendarDetail(details, 'Status', statusLabels[event.status] || event.status);
+  appendCalendarDetail(details, 'Visibilidade', event.visibility);
+  appendCalendarDetail(details, 'Tipo', event.eventType);
+  appendCalendarDetail(details, 'Disponibilidade', event.transparency);
+  appendCalendarDetail(details, 'Série recorrente', event.recurringEventId ? 'Sim' : '');
+  appendCalendarDetail(
+    details,
+    'Regras de recorrência',
+    event.recurrence?.length ? event.recurrence.join('\n') : ''
+  );
+  const guestSettings = [
+    ['Convidados podem convidar outras pessoas', event.guestsCanInviteOthers],
+    ['Convidados podem modificar o evento', event.guestsCanModify],
+    ['Convidados podem ver outros convidados', event.guestsCanSeeOtherGuests]
+  ]
+    .filter(([, value]) => typeof value === 'boolean')
+    .map(([label, value]) => `${label}: ${value ? 'Sim' : 'Não'}`)
+    .join('\n');
+  appendCalendarDetail(details, 'Permissões dos convidados', guestSettings);
+  appendCalendarDetail(
+    details,
+    'Lembretes',
+    event.reminders?.useDefault
+      ? 'Padrão da agenda'
+      : (event.reminders?.overrides || [])
+        .map(reminder => `${reminder.minutes} min antes (${reminder.method})`)
+        .join(', ')
+  );
+
+  if (event.attachments?.length) {
+    const attachments = document.createElement('ul');
+    attachments.className = 'calendar-event-links';
+    for (const attachment of event.attachments) {
+      const item = document.createElement('li');
+      const link = createCalendarLink(
+        attachment.fileUrl,
+        attachment.title || 'Abrir anexo'
+      );
+      if (link) {
+        item.appendChild(link);
+      } else {
+        item.textContent = attachment.title || 'Anexo';
+      }
+      attachments.appendChild(item);
+    }
+    appendCalendarDetail(details, 'Anexos', attachments);
+  }
+
+  if (event.source?.title || event.source?.url) {
+    appendCalendarDetail(
+      details,
+      'Origem',
+      createCalendarLink(event.source.url, event.source.title || event.source.url) ||
+        event.source.title ||
+        event.source.url
+    );
+  }
+  const rawDetails = document.createElement('details');
+  rawDetails.className = 'calendar-event-raw-details';
+  const rawSummary = document.createElement('summary');
+  rawSummary.textContent = 'Dados completos do evento';
+  const rawContent = document.createElement('pre');
+  rawContent.textContent = JSON.stringify(event, null, 2);
+  rawDetails.append(rawSummary, rawContent);
+  appendCalendarDetail(details, 'Informações adicionais', rawDetails);
+
+  const eventLink = createCalendarLink(event.htmlLink, 'Abrir no Google Calendar');
+  appendCalendarDetail(details, 'Evento', eventLink);
+  if (details.children.length) disclosure.appendChild(details);
+  return disclosure;
+}
+
+function renderCalendarEvents(events) {
+  const list = document.getElementById('calendar-events');
+  list.replaceChildren();
+  const visibleEvents = events.filter(event => event.status !== 'cancelled');
+  if (!visibleEvents.length) {
+    const empty = document.createElement('p');
+    empty.className = 'empty';
+    empty.textContent = 'Nenhum compromisso para hoje nesta agenda.';
+    list.appendChild(empty);
+    return;
+  }
+
+  for (const event of visibleEvents) {
+    const item = document.createElement('article');
+    item.className = 'calendar-event';
+    const time = document.createElement('time');
+    time.className = 'calendar-event-time';
+    time.textContent = formatCalendarEventTime(event);
+    const content = document.createElement('div');
+    content.className = 'calendar-event-content';
+    const title = createCalendarLink(event.htmlLink, event.summary || '(Sem título)') ||
+      document.createElement('strong');
+    title.className = 'calendar-event-title';
+    if (title.tagName !== 'A') title.textContent = event.summary || '(Sem título)';
+    content.appendChild(title);
+    if (event.location) {
+      const location = document.createElement('p');
+      location.className = 'calendar-event-location';
+      location.textContent = event.location;
+      content.appendChild(location);
+    }
+    const schedulingDetails = createCalendarSchedulingDetails(event);
+    if (schedulingDetails) content.appendChild(schedulingDetails);
+    content.appendChild(createCalendarEventDetails(event));
+    item.append(time, content);
+    list.appendChild(item);
   }
 }
 
-for (const tab of document.querySelectorAll('.view-tab')) {
-  tab.addEventListener('click', () => selectPanelTab(tab.id === 'agenda-tab'));
+async function loadCalendarEvents() {
+  if (!googleCalendarId) return;
+  const { start, end, today } = getLocalDayRange();
+  const date = document.getElementById('calendar-date');
+  date.textContent = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'full' }).format(today);
+  date.hidden = false;
+  const events = [];
+  let pageToken = '';
+  do {
+    const url = new URL(
+      `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(googleCalendarId)}/events`
+    );
+    url.searchParams.set('timeMin', start);
+    url.searchParams.set('timeMax', end);
+    url.searchParams.set('singleEvents', 'true');
+    url.searchParams.set('orderBy', 'startTime');
+    url.searchParams.set('maxResults', '2500');
+    url.searchParams.set('maxAttendees', '250');
+    if (pageToken) url.searchParams.set('pageToken', pageToken);
+    const data = await requestGoogleCalendarApi(url.toString());
+    events.push(...(data.items || []));
+    pageToken = data.nextPageToken || '';
+  } while (pageToken);
+  renderCalendarEvents(events);
+}
+
+async function loadGoogleCalendar(interactive = false) {
+  const select = document.getElementById('google-calendar-select');
+  select.disabled = true;
+  try {
+    if (!googleCalendarToken) await getGoogleAccessToken(interactive);
+    googleCalendars = await getGoogleCalendars();
+    if (!googleCalendars.length) {
+      throw new Error('Sua conta Google não possui agendas disponíveis.');
+    }
+    const saved = await chrome.storage.local.get(GOOGLE_CALENDAR_ID_KEY);
+    googleCalendarId = googleCalendars.some(calendar => calendar.id === saved[GOOGLE_CALENDAR_ID_KEY])
+      ? saved[GOOGLE_CALENDAR_ID_KEY]
+      : (googleCalendars.find(calendar => calendar.primary) || googleCalendars[0]).id;
+    select.replaceChildren();
+    for (const calendar of googleCalendars) {
+      const option = document.createElement('option');
+      option.value = calendar.id;
+      option.textContent = `${calendar.summary || calendar.id}${calendar.primary ? ' (principal)' : ''}`;
+      select.appendChild(option);
+    }
+    select.value = googleCalendarId;
+    await chrome.storage.local.set({
+      [GOOGLE_CALENDAR_CONNECTED_KEY]: true,
+      [GOOGLE_CALENDAR_ID_KEY]: googleCalendarId
+    });
+    setCalendarConnectionUi(true);
+    await loadCalendarEvents();
+    showAgendaStatus('Agenda carregada.', 'success');
+  } finally {
+    select.disabled = false;
+  }
+}
+
+function selectPanelTab(tabId, persist = true) {
+  const tabs = [
+    { id: 'customer-tab', panelId: 'customer-panel', title: 'CSM' },
+    { id: 'agenda-tab', panelId: 'agenda-panel', title: 'Agenda' },
+    { id: 'sdr-tab', panelId: 'sdr-panel', title: 'SDR' }
+  ];
+  const activeTab = tabs.find(tab => tab.id === tabId) || tabs[0];
+  for (const tab of tabs) {
+    const button = document.getElementById(tab.id);
+    button.setAttribute('aria-selected', String(tab.id === activeTab.id));
+    button.tabIndex = tab.id === activeTab.id ? 0 : -1;
+    document.getElementById(tab.panelId).hidden = tab.id !== activeTab.id;
+  }
+  document.getElementById('panel-title').textContent = activeTab.title;
+  if (persist) {
+    chrome.storage.local.set({ [LAST_PANEL_TAB_KEY]: activeTab.id })
+      .catch(error => showStatus(`Não foi possível salvar a última aba: ${error.message}`, 'error'));
+  }
+
+  if (activeTab.id === 'agenda-tab' && googleCalendarConnected && !googleCalendarToken) {
+    loadGoogleCalendar(false).catch(error => showAgendaStatus(error.message));
+  } else if (activeTab.id === 'agenda-tab' && !googleCalendarConnected) {
+    showAgendaStatus('Entre com sua conta Google para carregar as agendas disponíveis.', '');
+  }
+}
+
+const panelTabs = [...document.querySelectorAll('.view-tab')];
+for (const tab of panelTabs) {
+  tab.addEventListener('click', () => selectPanelTab(tab.id));
   tab.addEventListener('keydown', event => {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
     event.preventDefault();
-    const nextTab = tab.id === 'agenda-tab'
-      ? document.getElementById('customer-tab')
-      : document.getElementById('agenda-tab');
+    const currentIndex = panelTabs.indexOf(tab);
+    const offset = event.key === 'ArrowRight' ? 1 : -1;
+    const nextTab = panelTabs[(currentIndex + offset + panelTabs.length) % panelTabs.length];
     nextTab.focus();
     nextTab.click();
   });
 }
 
-document.getElementById('calendar-link-form').addEventListener('submit', async event => {
-  event.preventDefault();
-  const form = event.currentTarget;
-  const link = document.getElementById('calendar-link').value.trim();
-  setBusy(form, true, 'Conectando…');
+document.getElementById('connect-google-calendar').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  showAgendaStatus('');
   try {
-    getGoogleCalendarId(link);
-    await chrome.storage.local.set({ [GOOGLE_CALENDAR_URL_KEY]: link });
-    googleCalendarUrl = link;
-    agendaLoaded = false;
-    document.getElementById('google-calendar').removeAttribute('src');
-    showCalendarConnected();
-    loadGoogleCalendar();
-    showAgendaStatus('Agenda conectada.', 'success');
+    googleCalendarToken = '';
+    await loadGoogleCalendar(true);
   } catch (error) {
     showAgendaStatus(error.message);
   } finally {
-    setBusy(form, false);
+    button.disabled = false;
   }
 });
 
-document.getElementById('change-google-calendar').addEventListener('click', () => {
-  showCalendarSetup();
-  showAgendaStatus('');
-  document.getElementById('calendar-link').focus();
+document.getElementById('google-calendar-select').addEventListener('change', async event => {
+  googleCalendarId = event.currentTarget.value;
+  try {
+    await chrome.storage.local.set({ [GOOGLE_CALENDAR_ID_KEY]: googleCalendarId });
+    await loadCalendarEvents();
+    showAgendaStatus('Agenda atualizada.', 'success');
+  } catch (error) {
+    showAgendaStatus(error.message);
+  }
 });
 
-document.getElementById('cancel-calendar-change').addEventListener('click', () => {
-  if (!googleCalendarUrl) {
-    showCalendarSetup();
-    showAgendaStatus('');
-    return;
-  }
-  showCalendarConnected();
-  if (!agendaLoaded) {
-    try {
-      loadGoogleCalendar();
-      showAgendaStatus('');
-    } catch (error) {
-      showAgendaStatus(`Não foi possível preparar a agenda: ${error.message}`);
-    }
+document.getElementById('refresh-google-calendar').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    await loadCalendarEvents();
+    showAgendaStatus('Agenda atualizada.', 'success');
+  } catch (error) {
+    showAgendaStatus(error.message);
+  } finally {
+    button.disabled = false;
   }
 });
 
@@ -962,12 +1828,16 @@ document.getElementById('disconnect-google-calendar').addEventListener('click', 
   const button = event.currentTarget;
   button.disabled = true;
   try {
-    await chrome.storage.local.remove(GOOGLE_CALENDAR_URL_KEY);
-    googleCalendarUrl = '';
-    agendaLoaded = false;
-    document.getElementById('google-calendar').removeAttribute('src');
-    showCalendarSetup();
-    showAgendaStatus('Agenda desconectada. Cole outro link para conectar uma agenda.', 'success');
+    await chrome.identity.clearAllCachedAuthTokens();
+    await chrome.storage.local.remove([GOOGLE_CALENDAR_CONNECTED_KEY, GOOGLE_CALENDAR_ID_KEY]);
+    googleCalendarToken = '';
+    googleCalendarId = '';
+    googleCalendars = [];
+    setCalendarConnectionUi(false);
+    document.getElementById('google-calendar-select').replaceChildren();
+    document.getElementById('calendar-events').replaceChildren();
+    document.getElementById('calendar-date').hidden = true;
+    showAgendaStatus('Conta Google desconectada desta extensão.', 'success');
   } catch (error) {
     showAgendaStatus(error.message);
   } finally {
@@ -994,13 +1864,18 @@ document.getElementById('login-form').addEventListener('submit', async event => 
       [AGENT_EMAIL_KEY]: email,
       [LOGIN_CREDENTIALS_KEY]: { email, password, code }
     });
+    const savedPanel = await chrome.storage.local.get(LAST_PANEL_TAB_KEY);
+    selectPanelTab(savedPanel[LAST_PANEL_TAB_KEY], false);
     form.reset();
     loginView.hidden = true;
     workspaceView.hidden = false;
     if (customerPhone) {
-      await searchBasesByPhone(customerPhone, { automatic: true });
+      await searchBases(customerPhone, {
+        automatic: true,
+        statusHandler: activeSearchStatusHandler()
+      });
     } else {
-      showStatus('Conectado. Selecione uma conversa ou informe o telefone do cliente.');
+      showStatus('Conectado. Selecione uma conversa ou informe o telefone ou e-mail do cliente.');
     }
   } catch (error) {
     showStatus(error.message, 'error');
@@ -1012,12 +1887,28 @@ document.getElementById('login-form').addEventListener('submit', async event => 
 document.getElementById('search-form').addEventListener('submit', event => {
   event.preventDefault();
   clearStatus();
-  searchBasesByPhone(phoneInput.value).catch(error => showStatus(error.message, 'error'));
+  searchBases(searchInput.value).catch(error => showStatus(error.message, 'error'));
 });
 
-phoneInput.addEventListener('input', () => {
-  const digits = normalizedPhone(phoneInput.value);
-  if (digits !== phoneInput.value) phoneInput.value = digits;
+document.getElementById('sdr-search-form').addEventListener('submit', event => {
+  event.preventDefault();
+  showSdrSearchStatus('');
+  searchBases(sdrSearchInput.value, {
+    form: event.currentTarget,
+    statusHandler: showSdrSearchStatus
+  }).catch(error => showSdrSearchStatus(error.message, 'error'));
+});
+
+searchInput.addEventListener('input', () => {
+  const query = normalizedSearchValue(searchInput.value);
+  if (query !== searchInput.value) searchInput.value = query;
+  sdrSearchInput.value = query;
+});
+
+sdrSearchInput.addEventListener('input', () => {
+  const query = normalizedSearchValue(sdrSearchInput.value);
+  if (query !== sdrSearchInput.value) sdrSearchInput.value = query;
+  searchInput.value = query;
 });
 
 document.getElementById('change-client').addEventListener('click', () => {
@@ -1025,12 +1916,17 @@ document.getElementById('change-client').addEventListener('click', () => {
   indicatorsRequestSequence += 1;
   resetObservationForm();
   selectedBase = null;
+  loadSdrData();
   document.getElementById('selected-view').hidden = true;
   clearStatus();
 });
 
 document.getElementById('reload-indicators').addEventListener('click', () => {
   loadBusinessIndicators();
+});
+
+document.getElementById('reload-sdr').addEventListener('click', () => {
+  loadSdrData();
 });
 
 document.getElementById('prepare-observation').addEventListener('click', async event => {
@@ -1052,7 +1948,9 @@ document.getElementById('prepare-observation').addEventListener('click', async e
     if (requestId !== observationRequestSequence || Number(selectedBase?.Id) !== Number(cadastroId)) return;
     const typeSelect = document.getElementById('observation-type');
     typeSelect.replaceChildren(...result.types.map(type => new Option(type, type)));
-    typeSelect.value = result.types[0];
+    typeSelect.value = result.types.includes('Contato inicial')
+      ? 'Contato inicial'
+      : result.types[0];
     document.getElementById('observation-text').value = OBSERVATION_PRESETS[typeSelect.value];
     typeSelect.disabled = false;
     observationReadyCadastroId = Number(cadastroId);
@@ -1182,6 +2080,18 @@ document.getElementById('close').addEventListener('click', () => {
   window.parent.postMessage({ type: 'help-gojo:panel:close' }, WHATSAPP_ORIGIN);
 });
 
+document.getElementById('theme-toggle').addEventListener('click', async () => {
+  const currentTheme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+  const nextTheme = currentTheme === 'dark' ? 'light' : 'dark';
+  applyTheme(nextTheme);
+  try {
+    await chrome.storage.local.set({ [THEME_KEY]: nextTheme });
+  } catch (error) {
+    applyTheme(currentTheme);
+    showStatus(`Não foi possível salvar o tema: ${error.message}`, 'error');
+  }
+});
+
 window.addEventListener('message', event => {
   const isContextUpdate = event.data?.type === 'help-gojo:panel:context';
   if (
@@ -1204,7 +2114,8 @@ async function initialize() {
   const params = new URLSearchParams(location.search);
   customerPhone = normalizedPhone(params.get('clientPhone'));
   conversationId = params.get('conversationId') || '';
-  phoneInput.value = customerPhone;
+  searchInput.value = customerPhone;
+  sdrSearchInput.value = customerPhone;
 
   const emailInput = document.querySelector('#login-form [name="email"]');
   const passwordInput = document.querySelector('#login-form [name="password"]');
@@ -1212,8 +2123,13 @@ async function initialize() {
   const saved = await chrome.storage.local.get([
     AGENT_EMAIL_KEY,
     LOGIN_CREDENTIALS_KEY,
-    GOOGLE_CALENDAR_URL_KEY
+    GOOGLE_CALENDAR_CONNECTED_KEY,
+    GOOGLE_CALENDAR_ID_KEY,
+    LAST_PANEL_TAB_KEY,
+    THEME_KEY
   ]);
+  await chrome.storage.local.remove('helpGojoGoogleCalendarUrl');
+  applyTheme(saved[THEME_KEY]);
   const credentials = saved[LOGIN_CREDENTIALS_KEY];
   if (credentials && typeof credentials === 'object') {
     emailInput.value = typeof credentials.email === 'string'
@@ -1225,20 +2141,13 @@ async function initialize() {
     emailInput.value = saved[AGENT_EMAIL_KEY];
   }
 
-  const savedCalendarUrl = saved[GOOGLE_CALENDAR_URL_KEY];
-  if (typeof savedCalendarUrl === 'string' && savedCalendarUrl.trim()) {
-    try {
-      getGoogleCalendarId(savedCalendarUrl);
-      googleCalendarUrl = savedCalendarUrl.trim();
-      showCalendarConnected();
-      if (!document.getElementById('agenda-panel').hidden) loadGoogleCalendar();
-    } catch (error) {
-      showCalendarSetup(savedCalendarUrl);
-      showAgendaStatus(error.message);
-    }
-  } else {
-    googleCalendarUrl = '';
-    showCalendarSetup();
+  googleCalendarId = typeof saved[GOOGLE_CALENDAR_ID_KEY] === 'string'
+    ? saved[GOOGLE_CALENDAR_ID_KEY]
+    : '';
+  setCalendarConnectionUi(saved[GOOGLE_CALENDAR_CONNECTED_KEY] === true);
+  selectPanelTab(saved[LAST_PANEL_TAB_KEY], false);
+  if (!googleCalendarConnected) {
+    showAgendaStatus('Entre com sua conta Google para carregar as agendas disponíveis.', '');
   }
 
   try {
@@ -1255,9 +2164,12 @@ async function initialize() {
       loadBusinessIndicators();
     }
     if (customerPhone) {
-      await searchBasesByPhone(customerPhone, { automatic: true });
+      await searchBases(customerPhone, {
+        automatic: true,
+        statusHandler: activeSearchStatusHandler()
+      });
     } else {
-      showStatus('Sessão conectada. Selecione uma conversa ou informe o telefone do cliente.');
+      showStatus('Sessão conectada. Selecione uma conversa ou informe o telefone ou e-mail do cliente.');
     }
   } catch (error) {
     await requireAuthentication(error.message);

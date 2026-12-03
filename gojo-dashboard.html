@@ -12,15 +12,19 @@
       <img class="brand-mark" src="icon.png" alt="">
       <div class="brand-copy">
         <p class="eyebrow">HELP GOJO</p>
-        <h1 id="panel-title">Visão do cliente</h1>
+        <h1 id="panel-title">CSM</h1>
       </div>
+      <button id="theme-toggle" class="secondary theme-toggle" type="button"
+        aria-label="Ativar tema escuro" aria-pressed="false">Escuro</button>
       <button id="close" class="icon-button" type="button" aria-label="Fechar painel">×</button>
     </header>
     <nav class="view-tabs" role="tablist" aria-label="Seções do painel">
       <button id="customer-tab" class="view-tab" type="button" role="tab"
-        aria-controls="customer-panel" aria-selected="true">Visão do cliente</button>
+        aria-controls="customer-panel" aria-selected="true">CSM</button>
       <button id="agenda-tab" class="view-tab" type="button" role="tab"
         aria-controls="agenda-panel" aria-selected="false" tabindex="-1">Agenda</button>
+      <button id="sdr-tab" class="view-tab" type="button" role="tab"
+        aria-controls="sdr-panel" aria-selected="false" tabindex="-1">SDR</button>
     </nav>
     <section id="customer-panel" role="tabpanel" aria-labelledby="customer-tab">
     <div id="status" class="status" role="status" aria-live="polite" hidden></div>
@@ -37,13 +41,12 @@
     <section id="workspace-view" hidden>
       <section class="card">
         <form id="search-form" class="search-form">
-          <label for="client-phone">Telefone do cliente</label>
+          <label for="client-phone">Telefone ou e-mail do cliente</label>
           <div class="search-row">
-            <input id="client-phone" type="tel" inputmode="numeric" autocomplete="off"
-              placeholder="31989823532" pattern="[0-9]{10,13}" required>
+            <input id="client-phone" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" required>
             <button class="primary" type="submit">Buscar</button>
           </div>
-          <p class="muted">DDD + número, somente dígitos. O telefone da conversa do WhatsApp é preenchido quando estiver visível.</p>
+          <p class="muted">Informe o telefone com DDD ou o e-mail. O telefone da conversa do WhatsApp é preenchido quando estiver visível.</p>
         </form>
         <div id="matches" class="matches"></div>
       </section>
@@ -52,9 +55,14 @@
           <div>
             <p class="eyebrow">CADASTRO SELECIONADO</p>
             <h2 id="selected-name"></h2>
+            <p id="selected-price-table" class="muted"></p>
             <p id="selected-meta" class="muted"></p>
           </div>
           <button id="change-client" class="secondary" type="button">Trocar</button>
+        </div>
+        <div class="system-access">
+          <a id="access-admin" class="primary" target="_blank" rel="noopener noreferrer">Painel ADM</a>
+          <button id="access-system" class="primary" type="button">Sistema web</button>
         </div>
         <section class="customer-summary" aria-labelledby="summary-heading">
           <div class="section-heading">
@@ -65,7 +73,7 @@
           </div>
           <div id="customer-metrics" class="customer-metrics" aria-live="polite"></div>
           <p id="price-status" class="status error" role="status" hidden></p>
-          <p class="summary-note muted">Mensalidade mostra o valor padrão da tabela para o Fit calculado; add-ons são exibidos quando disponíveis na fatura mais recente.</p>
+          <p class="summary-note muted">Mensalidade mostra o valor com desconto da tabela para o Fit calculado; add-ons são exibidos quando disponíveis na fatura mais recente.</p>
         </section>
         <section class="business-indicators-panel" aria-labelledby="indicators-heading">
           <div class="section-heading">
@@ -98,9 +106,6 @@
             </div>
           </div>
         </section>
-        <div class="system-access">
-          <button id="access-system" class="primary" type="button">Acessar sistema</button>
-        </div>
         <section class="payments-panel" aria-labelledby="payments-heading">
           <div class="section-heading">
             <div>
@@ -127,9 +132,7 @@
               <option value="">Carregando…</option>
             </select>
             <label for="observation-text">Texto</label>
-            <textarea id="observation-text" rows="5" maxlength="3000" required>📈 EXPANSÃO CS - @expansaosemsucesso
-
-Motivo:</textarea>
+            <textarea id="observation-text" rows="5" maxlength="3000" required>📈 EXPANSÃO CS - @contatoiniciado</textarea>
             <button class="primary" type="submit">Registrar observação</button>
           </form>
       </section>
@@ -144,26 +147,63 @@ Motivo:</textarea>
           <p id="agenda-description" class="muted">Conecte sua agenda compartilhada do Google Calendar.</p>
         </div>
         <div class="agenda-actions">
-          <a id="open-google-calendar" class="secondary button-link" target="_blank"
-            rel="noopener noreferrer" hidden>Abrir no Google Calendar</a>
-          <button id="change-google-calendar" class="secondary" type="button" hidden>Trocar agenda</button>
-          <button id="disconnect-google-calendar" class="secondary" type="button" hidden>Sair da agenda</button>
+          <button id="connect-google-calendar" class="primary" type="button">Entrar com Google</button>
+          <button id="refresh-google-calendar" class="secondary" type="button" hidden>Atualizar</button>
+          <button id="disconnect-google-calendar" class="secondary" type="button" hidden>Sair da conta Google</button>
         </div>
       </div>
-      <form id="calendar-link-form" class="calendar-link-form">
-        <label for="calendar-link">Link compartilhado do Google Calendar
-          <input id="calendar-link" name="calendar-link" type="url" autocomplete="url"
-            placeholder="https://calendar.google.com/calendar/u/0?cid=..." required>
-        </label>
-        <p class="muted agenda-note">Use um link que contenha <code>cid=</code> ou um link de incorporação com <code>src=</code>. A agenda privada precisa estar compartilhada com a conta Google usada neste navegador.</p>
-        <div class="calendar-link-actions">
-          <button id="save-calendar-link" class="primary" type="submit">Conectar agenda</button>
-          <button id="cancel-calendar-change" class="secondary" type="button" hidden>Cancelar</button>
+      <label id="google-calendar-select-label" class="calendar-select-label" hidden>
+        Agenda do Google
+        <select id="google-calendar-select" disabled></select>
+      </label>
+      <p class="muted agenda-note">A conexão usa acesso somente para leitura. Seus eventos continuam privados na sua conta Google.</p>
+      <p id="agenda-status" class="status" role="status" aria-live="polite" hidden></p>
+      <p id="calendar-date" class="muted calendar-date" hidden></p>
+      <div id="calendar-events" class="calendar-events" aria-live="polite"></div>
+    </section>
+    <section id="sdr-panel" class="sdr-panel" role="tabpanel"
+      aria-labelledby="sdr-tab" hidden>
+      <div class="section-heading">
+        <div>
+          <p id="sdr-description" class="muted">Selecione um cadastro para consultar os dados.</p>
         </div>
-      </form>
-      <p id="agenda-status" class="status error" role="status" hidden></p>
-      <iframe id="google-calendar" class="google-calendar" title="Agenda diária do Google Calendar"
-        loading="lazy" referrerpolicy="no-referrer" hidden></iframe>
+        <button id="reload-sdr" class="secondary" type="button">Atualizar</button>
+      </div>
+      <section class="sdr-card">
+        <form id="sdr-search-form" class="search-form">
+          <label for="sdr-client-phone">Pesquisar cadastro por telefone ou e-mail</label>
+          <div class="search-row">
+            <input id="sdr-client-phone" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+            <button class="primary" type="submit">Buscar</button>
+          </div>
+          <p class="muted">Informe o telefone com DDD ou o e-mail do cliente.</p>
+        </form>
+        <p id="sdr-search-status" class="status" role="status" aria-live="polite" hidden></p>
+        <div id="sdr-matches" class="matches"></div>
+      </section>
+      <p id="sdr-status" class="status" role="status" aria-live="polite" hidden></p>
+      <div class="sdr-date-grid">
+        <section class="sdr-card">
+          <h3>Fidelidade</h3>
+          <strong id="sdr-loyalty-date" class="sdr-highlight">Carregando…</strong>
+        </section>
+        <section class="sdr-card">
+          <h3>Próxima fatura</h3>
+          <strong id="sdr-next-invoice-date" class="sdr-highlight">Carregando…</strong>
+        </section>
+      </div>
+      <section class="sdr-card">
+        <h3>Proprietário</h3>
+        <div id="sdr-owners" class="sdr-records"></div>
+      </section>
+      <section class="sdr-card">
+        <h3>Contratos</h3>
+        <div id="sdr-contracts" class="sdr-records"></div>
+      </section>
+      <section class="sdr-card">
+        <h3>Observações</h3>
+        <div id="sdr-observations" class="sdr-records"></div>
+      </section>
     </section>
   </main>
   <script src="gojo-dashboard.js"></script>

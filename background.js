@@ -124,45 +124,10 @@ async function requestObservationApi(message) {
 const NEXTFIT_SESSION_KEY = 'helpCurupacoNextfitSession';
 const NEXTFIT_SUPPORT_KEY = 'helpCurupacoNextfitSupport';
 const NEXTFIT_OBSERVATION_FORM_KEY = 'helpCurupacoNextfitObservationForm';
-const NEXTFIT_OBSERVATION_TYPES = Object.freeze({ Perda: 5, Ganha: 5 });
+const NEXTFIT_OBSERVATION_TYPES = Object.freeze({ Perda: 5, Ganha: 5, 'Contato inicial': 5 });
 const NEXTFIT_EMAIL_KEY = 'helpCurupacoNextfitAgentEmail';
 const NEXTFIT_ADM_API = 'https://apiadm.nextfit.com.br/api';
 const NEXTFIT_API = 'https://api.nextfit.com.br/api';
-const NEXTFIT_EQUIPMENT_INCLUDES = [
-  'TopData', 'IdBlock', 'ActuarSmart', 'ActuarLiteNet2', 'ActuarLiteNet3', 'Henry7X',
-  'Henry8X', 'Fake', 'ProveuTupa', 'TecnibraTcaIhm', 'SerialGenerica', 'IdBlockV2',
-  'EquipamentoCatraca', 'IdFace', 'FacialTopData', 'HikvisionFacial', 'IntelbrasBioT',
-  'RfNextFit', 'DigitalPersonaUAreU', 'FS80H', 'HamsterDx'
-];
-const NEXTFIT_EQUIPMENT_CONFIG_KEYS = [
-  'TopData', 'IdBlock', 'ActuarSmart', 'ActuarLiteNet2', 'ActuarLiteNet3', 'Henry7X',
-  'Henry8X', 'Fake', 'ProveuTupa', 'TecnibraTcaIhm', 'SerialGenerica', 'IdBlockV2',
-  'EquipamentoCatraca', 'IdFace', 'FacialTopData', 'HikvisionFacial', 'IntelbrasBioT',
-  'RfNextFit', 'DigitalPersonaUAreU', 'FS80H', 'HamsterDx'
-];
-const NEXTFIT_EDITABLE_EQUIPMENT_FIELDS = {
-  Fake: ['QuantidadeDigitos'],
-  TopData: ['Biometria', 'TipoLeitor'],
-  ActuarSmart: ['SentidoCatraca', 'Giro'],
-  ActuarLiteNet2: ['Versao', 'Numero', 'SentidoCatraca', 'FaixaIp', 'Giro'],
-  ActuarLiteNet3: ['Numero', 'SentidoCatraca', 'FaixaIp', 'Giro'],
-  Henry7X: ['Ip', 'SentidoCatraca', 'Giro', 'FormaLeitura'],
-  Henry8X: ['Ip', 'Giro', 'SentidoCatraca'],
-  SerialGenerica: ['PortaCom', 'SentidoCatraca', 'Giro', 'Rts', 'Dtr'],
-  IdBlock: ['Ip', 'Usuario', 'Senha', 'SentidoCatraca', 'Giro'],
-  IdBlockV2: ['Ip', 'Facial', 'Teclado', 'Biometria', 'Giro', 'Senha', 'SentidoCatraca', 'Usuario'],
-  ProveuTupa: ['Ip', 'SentidoCatraca', 'Giro'],
-  TecnibraTcaIhm: ['TipoComunicacao', 'Ip', 'PortaCom', 'SentidoCatraca', 'Giro', 'UtilizaTeclado', 'UtilizaBiometria', 'Senha'],
-  HikvisionFacial: ['Ip', 'PortaHttp', 'PortaServidor', 'Usuario', 'Senha'],
-  RfNextFit: ['NomeCameraPrincipal', 'TamanhoMinimoFace', 'UtilizarOutraCameraParaCadastro'],
-  IdFace: ['Ip', 'Usuario', 'Senha', 'FormaLiberacao'],
-  FacialTopData: ['PortaLeitor', 'FormaLiberacao'],
-  IntelbrasBioT: ['Ip', 'PortaServidorLocal', 'Usuario', 'Senha', 'FormaLiberacao'],
-  DigitalPersonaUAreU: [],
-  FS80H: [],
-  HamsterDx: []
-};
-const NEXTFIT_MANAGED_USER_EMAIL = /@(catraca|controle)(?:\.|$)/i;
 
 function isExtensionPage(sender) {
   return sender.id === chrome.runtime.id &&
@@ -317,7 +282,7 @@ async function requestSupportApi(url, options = {}) {
     const cadastroId = Number(support.cadastroId);
     let masterUserId = Number(support.masterUserId);
     if (!Number.isSafeInteger(cadastroId) || cadastroId <= 0) {
-      throw new Error('Selecione novamente a base antes de consultar os equipamentos.');
+      throw new Error('Selecione novamente a base antes de acessar o sistema.');
     }
     if (!Number.isSafeInteger(masterUserId) || masterUserId <= 0) {
       const users = await getNextfitUsers(cadastroId);
@@ -560,6 +525,11 @@ async function listNextfitInvoices(cadastroId) {
     if (!item || typeof item !== 'object') return item;
     const normalized = { ...item };
     normalized.MesAno = pickApiValue(item, 'MesAno', 'DataReferencia', 'DataVencimento', 'DataEmissao');
+    normalized.DataVencimento = pickApiValue(item,
+      'DataVencimento',
+      'DataProximaFatura',
+      'DataProximoFaturamento'
+    ) ?? deepFindValue(item, ['datavencimento', 'dataproximafatura', 'dataproximofaturamento']);
     normalized.MediaClientes = pickApiValue(item,
       'MediaClientes',
       'MediaAlunosAtivos',
@@ -588,6 +558,168 @@ async function listNextfitInvoices(cadastroId) {
       'ValorAdicionais'
     ) ?? deepFindValue(item, ['valorprodutosadicionais', 'produtosadicionais']);
     return normalized;
+  });
+}
+
+function formatNextfitDate(date = new Date()) {
+  const parts = new Intl.DateTimeFormat('pt-BR', {
+    timeZone: 'America/Sao_Paulo',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric'
+  }).formatToParts(date);
+  const part = type => parts.find(item => item.type === type)?.value;
+  return `${part('day')}/${part('month')}/${part('year')}`;
+}
+
+async function getNextfitSdrData(cadastroId) {
+  const id = Number(cadastroId);
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    throw new Error('Selecione um cadastro válido antes de consultar os dados SDR.');
+  }
+  const supportState = await chrome.storage.session.get(NEXTFIT_SUPPORT_KEY);
+  if (Number(supportState[NEXTFIT_SUPPORT_KEY]?.cadastroId) !== id) {
+    throw new Error('Selecione novamente o cadastro antes de consultar os dados SDR.');
+  }
+
+  const fieldsContracts = [
+    'Id', 'CodigoPreCadastro', 'DataCriacao', 'Tipo', 'MesesExtensao', 'Status',
+    'DataLimiteAssinatura', 'DataAssinatura', 'UrlDocAssinadoAutentique',
+    'UrlDocOriginalAutentique', 'UuidAutentique', 'PreCadastro.TipoContrato',
+    'MotivoCancelamento', 'Signatarios.Nome', 'Signatarios.Email',
+    'Signatarios.UrlAssinatura', 'Signatarios.Status', 'Signatarios.Tipo',
+    'PreCadastro.Guid', 'PreCadastro.Id', 'PreCadastro.Valido', 'PreCadastro.Etapa',
+    'PreCadastro.FormaPagamento'
+  ];
+  const fieldsObservations = [
+    'Observacao', 'UsuarioCriacao.Nome', 'DataCriacao'
+  ];
+  const load = async (label, request) => {
+    try {
+      return { data: await request() };
+    } catch (error) {
+      return { error: error.message || `Não foi possível consultar ${label}.` };
+    }
+  };
+  const [loyalty, invoices, owners, contracts, observations] = await Promise.all([
+    load('a fidelidade', async () => {
+      const query = new URLSearchParams({
+        Codigo: String(id),
+        MesAno: formatNextfitDate()
+      });
+      const response = await requestAgentApi(`${NEXTFIT_ADM_API}/Cadastro/RecuperarResumo?${query}`);
+      const result = await nextfitJson(response, 'Não foi possível consultar a fidelidade do cadastro');
+      return apiContent(result, 'A consulta de fidelidade não foi concluída.');
+    }),
+    load('as faturas', () => listNextfitInvoices(id)),
+    load('o proprietário', async () => {
+      const query = new URLSearchParams({
+        filter: JSON.stringify([{
+          property: 'CodigoCadastro',
+          operator: 'equal',
+          value: String(id),
+          and: false
+        }]),
+        includes: JSON.stringify([])
+      });
+      const response = await requestAgentApi(`${NEXTFIT_ADM_API}/CadastroDono/Listar?${query}`);
+      const result = await nextfitJson(response, 'Não foi possível consultar o proprietário do cadastro');
+      const payload = apiContent(result, 'A consulta do proprietário não foi concluída.');
+      const items = extractResponseItems(payload);
+      return items.length ? items : payload && typeof payload === 'object' ? [payload] : [];
+    }),
+    load('os contratos', async () => {
+      const query = new URLSearchParams({
+        fields: JSON.stringify(fieldsContracts),
+        filter: JSON.stringify([{
+          property: 'CodigoCadastro',
+          operator: 'equal',
+          value: id,
+          and: true
+        }]),
+        includes: JSON.stringify(['PreCadastro', 'Signatarios']),
+        limit: '100',
+        page: '1',
+        sort: JSON.stringify([{ property: 'Id', direction: 'desc' }])
+      });
+      const response = await requestAgentApi(`${NEXTFIT_ADM_API}/CadastroContrato/Listar?${query}`);
+      const result = await nextfitJson(response, 'Não foi possível consultar os contratos do cadastro');
+      const payload = apiContent(result, 'A consulta dos contratos não foi concluída.');
+      return extractResponseItems(payload);
+    }),
+    load('as observações', async () => {
+      const query = new URLSearchParams({
+        fields: JSON.stringify(fieldsObservations),
+        filter: JSON.stringify([
+          {
+            property: 'CodigoCadastro',
+            operator: 'equal',
+            value: String(id),
+            and: true
+          },
+          {
+            property: 'TiposStr',
+            operator: 'equal',
+            value: Array.from({ length: 20 }, (_, index) => index + 1),
+            and: true
+          },
+          { property: 'Inativo', operator: 'equal', value: false, and: true }
+        ]),
+        includes: JSON.stringify(['UsuarioCriacao']),
+        limit: '15',
+        page: '1',
+        sort: JSON.stringify([{ property: 'DataCriacao', direction: 'desc' }])
+      });
+      const response = await requestAgentApi(`${NEXTFIT_ADM_API}/CadastroObservacao/Listar?${query}`);
+      const result = await nextfitJson(response, 'Não foi possível consultar as observações do cadastro');
+      const payload = apiContent(result, 'A consulta das observações não foi concluída.');
+      return extractResponseItems(payload);
+    })
+  ]);
+  return { loyalty, invoices, owners, contracts, observations };
+}
+
+async function getNextfitPriceTableName(cadastroId) {
+  const path = 'CadastroFaturamento.TabelaPrecoProximo.TabelaPrecoPlano.TabelaPreco.Descricao';
+  const query = new URLSearchParams({
+    fields: JSON.stringify([path]),
+    filter: JSON.stringify([{
+      property: 'Id',
+      operator: 'equal',
+      value: String(cadastroId),
+      and: false
+    }]),
+    includes: JSON.stringify([
+      'CadastroFaturamento',
+      'CadastroFaturamento.TabelaPrecoProximo',
+      'CadastroFaturamento.TabelaPrecoProximo.TabelaPrecoPlano',
+      'CadastroFaturamento.TabelaPrecoProximo.TabelaPrecoPlano.TabelaPreco'
+    ])
+  });
+  const response = await requestAgentApi(`${NEXTFIT_ADM_API}/Cadastro/Listar?${query}`);
+  const result = await nextfitJson(response, 'Não foi possível consultar o nome da tabela de preço');
+  const payload = apiContent(result, 'A consulta do nome da tabela de preço não foi concluída.');
+  const records = extractResponseItems(payload);
+  const record = records.find(item => Number(item?.Id) === Number(cadastroId)) ||
+    records[0] ||
+    payload;
+  const name = pickApiValue(record, path) ?? record?.[path];
+  if (typeof name !== 'string' || !name.trim()) {
+    throw new Error('A Next Fit não retornou o nome da tabela de preço do cadastro.');
+  }
+  return name.trim();
+}
+
+async function saveNextfitPriceTableName(cadastroId, name, error = '') {
+  const stored = await chrome.storage.session.get(NEXTFIT_SUPPORT_KEY);
+  const support = stored[NEXTFIT_SUPPORT_KEY];
+  if (Number(support?.cadastroId) !== Number(cadastroId)) return;
+  await chrome.storage.session.set({
+    [NEXTFIT_SUPPORT_KEY]: {
+      ...support,
+      priceTableName: name,
+      priceTableNameError: error
+    }
   });
 }
 
@@ -751,20 +883,32 @@ async function listNextfitPriceTable(cadastroId) {
       : Number.NaN;
   const rows = extractResponseItems(payload)
     .filter(item => item && typeof item === 'object' && !Array.isArray(item))
-    .map(item => ({
-      Inicio: numericValue(item.Inicio),
-      Fim: numericValue(item.Fim),
-      Valor: numericValue(pickApiValue(item, 'TabelaPrecoPlano.Valor', 'Valor'))
-    }))
+    .map(item => {
+      const originalValue = numericValue(pickApiValue(item, 'TabelaPrecoPlano.Valor', 'Valor'));
+      const discountPercent = numericValue(pickApiValue(
+        item,
+        'TabelaPrecoPlano.PercDesconto',
+        'PercDesconto'
+      ));
+      return {
+        Inicio: numericValue(item.Inicio),
+        Fim: numericValue(item.Fim),
+        Valor: originalValue * (1 - discountPercent / 100),
+        PercDesconto: discountPercent
+      };
+    })
     .filter(item =>
       Number.isFinite(item.Inicio) &&
       Number.isFinite(item.Fim) &&
       item.Inicio <= item.Fim &&
       Number.isFinite(item.Valor) &&
-      item.Valor >= 0
+      item.Valor >= 0 &&
+      Number.isFinite(item.PercDesconto) &&
+      item.PercDesconto >= 0 &&
+      item.PercDesconto <= 100
     );
   if (!rows.length) {
-    throw new Error('A tabela de preços não retornou faixas e valores válidos.');
+    throw new Error('A tabela de preços não retornou faixas, valores e descontos válidos.');
   }
   return rows;
 }
@@ -878,44 +1022,12 @@ async function createNextfitSupportSession(cadastro, conversationId) {
   };
   await renewSupportAccess(support);
   return {
-    users,
     support,
     base: {
       Id: cadastroId,
       CodigoUnidade: unitCode,
       Nome: support.baseName
     }
-  };
-}
-
-async function startNextfitSupportSession(cadastro, conversationId) {
-  const session = await createNextfitSupportSession(cadastro, conversationId);
-  const equipment = await listNextfitEquipment();
-  return {
-    users: session.users,
-    base: session.base,
-    equipment
-  };
-}
-
-async function selectNextfitBase(cadastro, conversationId) {
-  const session = await startNextfitSupportSession(cadastro, conversationId);
-  const selectedBase = session.base || { Id: cadastro?.Id, CodigoUnidade: cadastro?.CodigoUnidade, Nome: cadastro?.Nome || cadastro?.RazaoSocial || cadastro?.NomeFantasia };
-  const normalizedBase = normalizeNextfitBase({
-    ...selectedBase,
-    ...(cadastro || {})
-  });
-  try {
-    const invoices = await listNextfitInvoices(normalizedBase.Id);
-    normalizedBase.FaturasRecentes = invoices;
-    normalizedBase.FaturasErro = '';
-  } catch (error) {
-    normalizedBase.FaturasRecentes = [];
-    normalizedBase.FaturasErro = error.message || 'Não foi possível carregar as faturas do cadastro.';
-  }
-  return {
-    ...session,
-    base: normalizedBase
   };
 }
 
@@ -951,6 +1063,12 @@ async function selectNextfitDashboardBase(cadastro, conversationId) {
     StatusAtivacao: environment.Ativacao ?? environment.StatusAtivacao,
     EmAtencao: environment.Atencao ?? environment.EmAtencao
   });
+  const priceTableNamePath =
+    'CadastroFaturamento.TabelaPrecoProximo.TabelaPrecoPlano.TabelaPreco.Descricao';
+  normalizedBase.TabelaPrecoNome =
+    pickApiValue(cadastro, priceTableNamePath) ??
+    pickApiValue(environment, priceTableNamePath) ??
+    '';
   try {
     normalizedBase.FaturasRecentes = await listNextfitInvoices(cadastroId);
     normalizedBase.FaturasErro = '';
@@ -964,6 +1082,26 @@ async function selectNextfitDashboardBase(cadastro, conversationId) {
   } catch (error) {
     normalizedBase.TabelaPrecoFit = [];
     normalizedBase.TabelaPrecoErro = error.message || 'Não foi possível carregar a tabela de preços.';
+  }
+  if (!normalizedBase.TabelaPrecoNome) {
+    try {
+      normalizedBase.TabelaPrecoNome = await getNextfitPriceTableName(cadastroId);
+      normalizedBase.TabelaPrecoNomeErro = '';
+    } catch (error) {
+      normalizedBase.TabelaPrecoNomeErro =
+        error.message || 'Não foi possível carregar o nome da tabela de preço.';
+    }
+  }
+  try {
+    await saveNextfitPriceTableName(
+      cadastroId,
+      normalizedBase.TabelaPrecoNome,
+      normalizedBase.TabelaPrecoNomeErro || ''
+    );
+  } catch (error) {
+    normalizedBase.TabelaPrecoNomeErro = normalizedBase.TabelaPrecoNomeErro
+      ? `${normalizedBase.TabelaPrecoNomeErro} Não foi possível salvar essa informação na sessão: ${error.message}`
+      : `Não foi possível salvar o nome da tabela de preço na sessão: ${error.message}`;
   }
   return { base: normalizedBase };
 }
@@ -989,432 +1127,6 @@ async function openNextfitSupportSystem() {
     throw new Error('Não foi possível abrir a janela anônima. Ative “Permitir no modo anônimo” nas configurações da extensão e tente novamente.');
   }
   return { opened: true };
-}
-
-async function listNextfitEquipment() {
-  const stored = await chrome.storage.session.get(NEXTFIT_SUPPORT_KEY);
-  const support = stored[NEXTFIT_SUPPORT_KEY];
-  const unitCode = Number(support?.unitCode);
-  if (!Number.isSafeInteger(unitCode) || unitCode <= 0) {
-    throw new Error('Selecione uma unidade válida antes de consultar os equipamentos.');
-  }
-
-  const query = new URLSearchParams({
-    filter: JSON.stringify([{ property: 'Inativo', operator: 'equal', value: false, and: true }]),
-    includes: JSON.stringify(NEXTFIT_EQUIPMENT_INCLUDES),
-    page: '1'
-  });
-  const response = await requestSupportApi(`${NEXTFIT_API}/equipamento?${query}`);
-  const result = await nextfitJson(response, 'Não foi possível carregar os equipamentos');
-  const equipment = apiContent(result, 'A Next Fit não retornou os equipamentos.');
-  if (!Array.isArray(equipment)) throw new Error('A Next Fit retornou uma lista de equipamentos inválida.');
-  return equipment;
-}
-
-async function listNextfitUsers(cadastroId) {
-  const id = Number(cadastroId);
-  if (!Number.isSafeInteger(id) || id <= 0) {
-    throw new Error('Selecione uma base válida antes de consultar os usuários.');
-  }
-  return getNextfitUsers(id);
-}
-
-async function inactivateNextfitUser(message) {
-  const id = Number(message.id);
-  if (!Number.isSafeInteger(id) || id <= 0) {
-    throw new Error('O usuário selecionado não tem um código válido.');
-  }
-  const supportState = await chrome.storage.session.get(NEXTFIT_SUPPORT_KEY);
-  const support = supportState[NEXTFIT_SUPPORT_KEY];
-  if (!support?.accessToken || !Number.isSafeInteger(Number(support.cadastroId))) {
-    throw new Error('Selecione uma base antes de remover o usuário.');
-  }
-  const users = await getNextfitUsers(Number(support.cadastroId));
-  const user = users.find(item => Number(item?.Id) === id);
-  const email = String(user?.Email || user?.Usuario || '').trim();
-  if (!user || !NEXTFIT_MANAGED_USER_EMAIL.test(email)) {
-    throw new Error('Só é permitido remover usuários ativos com e-mail @catraca ou @controle desta base.');
-  }
-
-  const response = await requestSupportApi(`${NEXTFIT_API}/usuario/Inativar`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ Codigo: id })
-  });
-  if (!response.ok) {
-    await nextfitJson(response, 'Não foi possível remover o usuário');
-  }
-  const body = await response.text();
-  if (body.trim()) {
-    let result;
-    try {
-      result = JSON.parse(body);
-    } catch (error) {
-      if (error?.name === 'SyntaxError') {
-        throw new Error('A Next Fit retornou uma resposta inválida ao remover o usuário.');
-      }
-      throw error;
-    }
-    if (result?.Success === false) {
-      throw new Error('A Next Fit não confirmou a remoção do usuário.');
-    }
-  }
-  return { inactivated: true };
-}
-
-async function inactivateNextfitEquipment(message) {
-  const id = Number(message.id);
-  if (!Number.isSafeInteger(id) || id <= 0) {
-    throw new Error('O equipamento selecionado não tem um código válido.');
-  }
-  const response = await requestSupportApi(`${NEXTFIT_API}/equipamento/Inativar`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ Codigo: id })
-  });
-  if (!response.ok) {
-    await nextfitJson(response, 'Não foi possível remover o equipamento');
-  }
-  return { inactivated: true };
-}
-
-async function updateNextfitEquipment(message) {
-  const id = Number(message.id);
-  const description = typeof message.description === 'string'
-    ? message.description.trim()
-    : '';
-  const configuration = message.configuration;
-  if (!Number.isSafeInteger(id) || id <= 0 ||
-      !description || description.length > 200 ||
-      !configuration || typeof configuration !== 'object' ||
-      Array.isArray(configuration) ||
-      JSON.stringify(configuration).length > 12000) {
-    throw new Error('Os dados para editar o equipamento são inválidos.');
-  }
-  const safeConfiguration = Object.fromEntries(
-    Object.entries(configuration).filter(([key, value]) =>
-      NEXTFIT_EQUIPMENT_CONFIG_KEYS.includes(key) &&
-      value && typeof value === 'object' && !Array.isArray(value)
-    )
-  );
-  if (Object.keys(safeConfiguration).length > 1) {
-    throw new Error('Selecione uma configuração válida do equipamento.');
-  }
-  const query = new URLSearchParams({
-    filter: JSON.stringify([{ property: 'Id', operator: 'equal', value: id, and: true }]),
-    includes: JSON.stringify(NEXTFIT_EQUIPMENT_INCLUDES),
-    page: '1'
-  });
-  const getResponse = await requestSupportApi(`${NEXTFIT_API}/equipamento?${query}`);
-  const result = await nextfitJson(getResponse, 'Não foi possível carregar o equipamento para edição');
-  const equipment = apiContent(result, 'A Next Fit não retornou o equipamento selecionado.');
-  if (!Array.isArray(equipment)) throw new Error('A Next Fit retornou dados inválidos do equipamento.');
-  const existing = equipment.find(item => Number(item?.Id) === id);
-  if (!existing) throw new Error('O equipamento não foi encontrado nesta unidade.');
-
-  const entries = Object.entries(safeConfiguration);
-  const configKey = entries[0]?.[0] ||
-    Object.keys(NEXTFIT_EDITABLE_EQUIPMENT_FIELDS).find(key =>
-      existing[key] && typeof existing[key] === 'object' && !Array.isArray(existing[key])
-    ) || '';
-  const equipmentType = Number(existing.Tipo);
-  const canEditDescription = equipmentType === 3 ||
-    (equipmentType === 1 && ['Fake', 'SerialGenerica'].includes(configKey)) ||
-    (equipmentType === 2 && ['DigitalPersonaUAreU', 'FS80H', 'HamsterDx'].includes(configKey));
-  if (!canEditDescription && description !== String(existing.Descricao || '')) {
-    throw new Error('A descrição deste modelo não pode ser editada.');
-  }
-  if (canEditDescription) existing.Descricao = description;
-
-  if (entries.length) {
-    const [configKey, changes] = entries[0];
-    const editableFields = NEXTFIT_EDITABLE_EQUIPMENT_FIELDS[configKey] || [];
-    if (!existing[configKey] || typeof existing[configKey] !== 'object' ||
-        Array.isArray(existing[configKey]) || !editableFields.length) {
-      throw new Error('A configuração enviada não corresponde ao modelo do equipamento.');
-    }
-    const updatedConfiguration = { ...existing[configKey] };
-    for (const [key, value] of Object.entries(changes)) {
-      if (['__proto__', 'constructor', 'prototype'].includes(key)) {
-        throw new Error('A configuração enviada contém uma propriedade inválida.');
-      }
-      if (!editableFields.includes(key) ||
-          !['string', 'number', 'boolean'].includes(typeof value) ||
-          !Object.prototype.hasOwnProperty.call(existing[configKey], key) ||
-          typeof existing[configKey][key] !== typeof value) {
-        throw new Error('A configuração enviada contém campos que não podem ser editados.');
-      }
-      updatedConfiguration[key] = value;
-    }
-    existing[configKey] = updatedConfiguration;
-  }
-  const putResponse = await requestSupportApi(`${NEXTFIT_API}/equipamento`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(existing)
-  });
-  const updateResult = await nextfitJson(putResponse, 'Não foi possível atualizar o equipamento');
-  if (updateResult?.Success === false) {
-    throw new Error('A Next Fit não confirmou a atualização do equipamento.');
-  }
-  return { updated: true };
-}
-
-async function createNextfitUser(message) {
-  const name = typeof message.name === 'string' ? message.name.trim() : '';
-  const email = typeof message.email === 'string' ? message.email.trim() : '';
-  const password = typeof message.password === 'string' ? message.password : '';
-  if (!name || name.length > 120 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
-      password.length < 8 || password.length > 32) {
-    throw new Error('Confira o nome, o e-mail e a senha gerada para o usuário.');
-  }
-  const supportState = await chrome.storage.session.get(NEXTFIT_SUPPORT_KEY);
-  const support = supportState[NEXTFIT_SUPPORT_KEY];
-  if (!support?.accessToken) throw new Error('Selecione uma base antes de criar o usuário.');
-
-  const profileQuery = new URLSearchParams({
-    fields: JSON.stringify(['Id', 'Nome']),
-    filter: JSON.stringify([{ property: 'Inativo', operator: 'equal', value: false, and: true }]),
-    limit: '50',
-    page: '1'
-  });
-  const profileResponse = await requestSupportApi(`${NEXTFIT_API}/PerfilAcesso?${profileQuery}`);
-  const profileResult = await nextfitJson(profileResponse, 'Não foi possível consultar os perfis da unidade');
-  const profiles = apiContent(profileResult, 'Não foi possível consultar os perfis da unidade.');
-  const instructor = Array.isArray(profiles) && profiles.find(profile =>
-    typeof profile.Nome === 'string' && profile.Nome.toLowerCase().includes('instrutor')
-  );
-  if (!instructor?.Id) throw new Error('Não foi encontrado o perfil Instrutor nesta unidade.');
-
-  const dateOfBirth = new Date();
-  dateOfBirth.setDate(dateOfBirth.getDate() - 1);
-  const user = {
-    Nome: name,
-    Email: email,
-    TelefoneCompleto: '(99)999999999',
-    DddFone: '99',
-    Fone: '999999999',
-    Senha: password,
-    DataNascimento: dateOfBirth.toISOString(),
-    TipoCadastro: 1,
-    TipoConselho: 1,
-    CodigoUnidadePreferencial: String(support.unitCode),
-    Unidades: [{
-      CodigoUnidade: String(support.unitCode),
-      CodigoPerfilAcesso: String(instructor.Id)
-    }],
-    Usuario: email
-  };
-  const response = await requestSupportApi(`${NEXTFIT_API}/usuario`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(user)
-  });
-  const createResult = await nextfitJson(response, 'Não foi possível criar o usuário');
-  if (createResult?.Success === false) {
-    throw new Error('A Next Fit não confirmou a criação do usuário. Confira os dados e tente novamente.');
-  }
-  return { created: true };
-}
-
-function equipmentModelsFor(type) {
-  return {
-    catraca: ['Fake', 'TopData', 'Actuar Smart', 'Actuar LiteNet2', 'Actuar LiteNet3', 'Henry 7x', 'Henry 8x', 'Serial Genérica', 'iD Block Enterprise', 'iD Block Modo Pro', 'Proveu Tupã', 'Tecnibra TCA IHM'],
-    biometric: ['Digital Persona V2', 'Futronic', 'Hamster DX'],
-    facial: ['Hikvision', 'Facial Next Fit', 'iDFace', 'TopData', 'Intelbras'],
-    printer: ['Impressora']
-  }[type] || [];
-}
-
-function equipmentModelMetadata(type, model) {
-  const models = {
-    catraca: {
-      Fake: [1, 20, 'Fake'],
-      TopData: [1, 1, 'TopData'],
-      'Actuar Smart': [1, 3, 'ActuarSmart'],
-      'Actuar LiteNet2': [1, 19, 'ActuarLiteNet2'],
-      'Actuar LiteNet3': [1, 29, 'ActuarLiteNet3'],
-      'Henry 7x': [1, 4, 'Henry7X'],
-      'Henry 8x': [1, 8, 'Henry8X'],
-      'Serial Genérica': [1, 9, 'SerialGenerica'],
-      'iD Block Enterprise': [1, 2, 'IdBlock'],
-      'iD Block Modo Pro': [1, 26, 'IdBlockV2'],
-      'Proveu Tupã': [1, 11, 'ProveuTupa'],
-      'Tecnibra TCA IHM': [1, 7, 'TecnibraTcaIhm']
-    },
-    biometric: {
-      'Digital Persona V2': [2, 2, 'DigitalPersonaUAreU'],
-      Futronic: [2, 1, 'FS80H'],
-      'Hamster DX': [2, 3, 'HamsterDx']
-    },
-    facial: {
-      Hikvision: [5, 3, 'HikvisionFacial'],
-      'Facial Next Fit': [5, 1, 'RfNextFit'],
-      iDFace: [5, 2, 'IdFace'],
-      TopData: [5, 6, 'FacialTopData'],
-      Intelbras: [5, 4, 'IntelbrasBioT']
-    },
-    printer: {
-      Impressora: [3, 1, null]
-    }
-  };
-  const metadata = models[type]?.[model];
-  if (!metadata) throw new Error('O tipo ou modelo de equipamento não é permitido.');
-  return { type: metadata[0], id: metadata[1], configKey: metadata[2] };
-}
-
-function assertEquipmentPayloadModel(payload, metadata) {
-  const modelProperties = {
-    1: 'ModeloCatraca',
-    2: 'ModeloLeitorBiometria',
-    3: 'ModeloImpressora',
-    5: 'ModeloReconhecimentoFacial'
-  };
-  for (const [type, property] of Object.entries(modelProperties)) {
-    if (payload[property] !== (Number(type) === metadata.type ? metadata.id : null)) {
-      throw new Error('Os dados do equipamento não correspondem ao modelo selecionado.');
-    }
-  }
-  if (payload.Tipo !== metadata.type ||
-      (metadata.configKey && !payload[metadata.configKey]) ||
-      payload.ModeloTeclado !== null) {
-    throw new Error('Os dados do equipamento não correspondem ao modelo selecionado.');
-  }
-}
-
-function validateEquipmentPlan(message) {
-  const equipmentType = message.equipmentType;
-  if (!['catraca', 'biometric', 'facial', 'printer'].includes(equipmentType) ||
-      !equipmentModelsFor(equipmentType).includes(message.model)) {
-    throw new Error('O tipo ou modelo de equipamento não é permitido.');
-  }
-  if (!Array.isArray(message.posts) || message.posts.length < 1 || message.posts.length > 2) {
-    throw new Error('A sequência de gravações do equipamento é inválida.');
-  }
-  const types = message.posts.map(post => post?.Tipo);
-  const validSequences = {
-    catraca: [[1], [2, 1]],
-    biometric: [[2]],
-    facial: [[5], [5, 1]],
-    printer: [[3], [3, 1]]
-  }[equipmentType];
-  if (!validSequences.some(sequence =>
-    sequence.length === types.length && sequence.every((type, index) => type === types[index])
-  )) {
-    throw new Error('A sequência de gravações não corresponde ao equipamento selecionado.');
-  }
-  const requiresTwoSteps = equipmentType === 'catraca'
-    ? message.model === 'Actuar Smart'
-    : equipmentType === 'facial'
-      ? message.model === 'iDFace' && types.length === 2
-      : equipmentType === 'printer' && types.length === 2;
-  if ((equipmentType === 'catraca' && types.length === 2 && !requiresTwoSteps) ||
-      (equipmentType === 'facial' && types.length === 2 && !requiresTwoSteps) ||
-      (equipmentType === 'printer' && types.length === 2 && !requiresTwoSteps)) {
-    throw new Error('A sequência de gravações não corresponde ao modelo selecionado.');
-  }
-  if (JSON.stringify(message.posts).length > 16000) throw new Error('Os dados do equipamento excedem o limite permitido.');
-  for (const post of message.posts) {
-    if (!post || typeof post !== 'object' || Array.isArray(post) ||
-        typeof post.Descricao !== 'string' || post.Descricao.length > 200 ||
-        ![1, 2, 3, 5].includes(post.Tipo)) {
-      throw new Error('Os dados do equipamento são inválidos.');
-    }
-  }
-  const primaryIndex = equipmentType === 'catraca' && message.model === 'Actuar Smart' ? 1 : 0;
-  assertEquipmentPayloadModel(
-    message.posts[primaryIndex],
-    equipmentModelMetadata(equipmentType, message.model)
-  );
-  if (primaryIndex === 1) {
-    assertEquipmentPayloadModel(
-      message.posts[0],
-      equipmentModelMetadata('biometric', 'Digital Persona V2')
-    );
-    if (message.posts[1].ActuarSmart?.CodigoLeitorBiometricoExternoValidacao !== 'CREATED_BIOMETRIC_ID') {
-      throw new Error('A sequência da catraca Actuar Smart está incompleta.');
-    }
-  }
-  if (equipmentType === 'printer' && types.length === 2) {
-    const dependency = message.posts[1];
-    if (dependency.ModeloCatraca !== 20 || dependency.__afterCreatedPrinter !== true ||
-        dependency.Fake?.CodigoImpressoraTreino !== 'CREATED_PRINTER_ID') {
-      throw new Error('A sequência da impressora está incompleta.');
-    }
-  }
-  if (equipmentType === 'facial' && types.length === 2) {
-    const dependency = message.posts[1];
-    if (dependency.ModeloCatraca !== 20 || dependency.__afterCreatedFacial !== true ||
-        dependency.EquipamentoCatraca?.CodigoEquipamentoReconhecimentoFacial !== 'CREATED_FACIAL_ID') {
-      throw new Error('A sequência do equipamento facial está incompleta.');
-    }
-  }
-}
-
-function resolveEquipmentDependency(payload, dependencyId) {
-  const serialized = JSON.stringify(payload);
-  if (serialized.includes('CREATED_BIOMETRIC_ID')) {
-    payload.ActuarSmart.CodigoLeitorBiometricoExternoValidacao = dependencyId;
-  } else if (serialized.includes('CREATED_PRINTER_ID')) {
-    payload.Fake.CodigoImpressoraTreino = dependencyId;
-    payload.Fake.ImpressoraTreino = {
-      Descricao: payload.__printerDescription,
-      Tipo: 3,
-      ModeloCatraca: null,
-      ModeloLeitorBiometria: null,
-      ModeloImpressora: 1,
-      ModeloReconhecimentoFacial: null,
-      ModeloTeclado: null
-    };
-  } else if (serialized.includes('CREATED_FACIAL_ID')) {
-    payload.EquipamentoCatraca.CodigoEquipamentoReconhecimentoFacial = dependencyId;
-  }
-  delete payload.__afterCreatedPrinter;
-  delete payload.__printerDescription;
-  delete payload.__afterCreatedFacial;
-}
-
-async function createNextfitEquipment(message) {
-  validateEquipmentPlan(message);
-  const payloads = message.posts.map(post => ({ ...post }));
-  let priorCreatedId = null;
-  for (let index = 0; index < payloads.length; index += 1) {
-    const payload = payloads[index];
-    if (index > 0) resolveEquipmentDependency(payload, priorCreatedId);
-    const response = await requestSupportApi(`${NEXTFIT_API}/equipamento`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-    let result;
-    try {
-      if (!response.ok) {
-        await nextfitJson(response, 'Não foi possível criar o equipamento');
-      }
-      const body = await response.text();
-      if (body.trim()) {
-        try {
-          result = JSON.parse(body);
-        } catch (error) {
-          if (error?.name !== 'SyntaxError') throw error;
-        }
-      }
-      if (result?.Success === false) {
-        apiContent(result, 'A Next Fit não confirmou a criação do equipamento.');
-      }
-    } catch (error) {
-      if (index > 0) {
-        throw new Error(`A primeira gravação foi concluída, mas a etapa ${index + 1} falhou: ${error.message} Confira os equipamentos da unidade antes de tentar novamente.`);
-      }
-      throw error;
-    }
-    priorCreatedId = result?.Content?.Id || result?.Id || null;
-    if (index < payloads.length - 1 &&
-        (!Number.isSafeInteger(Number(priorCreatedId)) || Number(priorCreatedId) <= 0)) {
-      throw new Error('A primeira gravação foi concluída, mas a Next Fit não retornou o código necessário para continuar o fluxo.');
-    }
-  }
-  return { created: true };
 }
 
 async function handleNextfitMessage(message, sender) {
@@ -1444,7 +1156,9 @@ async function handleNextfitMessage(message, sender) {
           ? {
             Id: support.cadastroId,
             CodigoUnidade: support.unitCode,
-            Nome: support.baseName || `Cadastro ${support.cadastroId}`
+            Nome: support.baseName || `Cadastro ${support.cadastroId}`,
+            TabelaPrecoNome: support.priceTableName || '',
+            TabelaPrecoNomeErro: support.priceTableNameError || ''
           }
           : null
       };
@@ -1488,33 +1202,19 @@ async function handleNextfitMessage(message, sender) {
       ]);
       return { loggedOut: true };
     case 'help-curupaco:nextfit:base:search':
-      return searchNextfitBases(message.phone || message.email);
-    case 'help-curupaco:nextfit:base:select':
-      return selectNextfitBase(message.cadastro, message.conversationId);
+      return searchNextfitBases(message.query || message.phone || message.email);
     case 'help-curupaco:nextfit:dashboard:base:select':
       return selectNextfitDashboardBase(message.cadastro, message.conversationId);
     case 'help-curupaco:nextfit:invoice:list':
       return listNextfitInvoices(message.cadastroId);
+    case 'help-curupaco:nextfit:sdr:list':
+      return getNextfitSdrData(message.cadastroId);
     case 'help-curupaco:nextfit:business-indicators:list':
       return getNextfitBusinessIndicators(message.cadastroId);
     case 'help-curupaco:nextfit:observation:form':
       return getNextfitNewObservationData(message.cadastroId);
     case 'help-curupaco:nextfit:observation:create':
       return createNextfitObservation(message.cadastroId, message.observation, message.observationType);
-    case 'help-curupaco:nextfit:equipment:list':
-      return listNextfitEquipment();
-    case 'help-curupaco:nextfit:user:list':
-      return listNextfitUsers(message.cadastroId);
-    case 'help-curupaco:nextfit:user:create':
-      return createNextfitUser(message);
-    case 'help-curupaco:nextfit:user:inactivate':
-      return inactivateNextfitUser(message);
-    case 'help-curupaco:nextfit:equipment:create':
-      return createNextfitEquipment(message);
-    case 'help-curupaco:nextfit:equipment:update':
-      return updateNextfitEquipment(message);
-    case 'help-curupaco:nextfit:equipment:inactivate':
-      return inactivateNextfitEquipment(message);
     case 'help-curupaco:nextfit:access:open':
       return openNextfitSupportSystem();
     case 'help-curupaco:nextfit:access:link':
