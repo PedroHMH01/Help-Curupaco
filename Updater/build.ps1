@@ -11,7 +11,7 @@ if (-not (Test-Path $compiler)) {
 $outputDirectory = Join-Path $PSScriptRoot '..\dist'
 $outputDirectory = [System.IO.Path]::GetFullPath($outputDirectory)
 New-Item -ItemType Directory -Force -Path $outputDirectory | Out-Null
-$output = Join-Path $outputDirectory 'HelpGojoUpdater-NovoIcone.exe'
+$output = Join-Path $outputDirectory 'HelpGojo-Updater.exe'
 $iconPath = Join-Path $PSScriptRoot 'HelpGojo.ico'
 $source = Join-Path $PSScriptRoot 'Program.cs'
 

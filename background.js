@@ -921,18 +921,6 @@ async function getNextfitPaySummary(cadastroId) {
   }
 
   const period = getPreviousMonthPeriod();
-  let noNfpMarkerError = '';
-  try {
-    // This endpoint is present only for bases without Next Fit Pay.
-    const response = await requestSupportApi(
-      `${NEXTFIT_API}/ConfigPagtoOnline/RecuperarTabelaPrecoPayDisponivel`
-    );
-    await nextfitJson(response, 'Não foi possível verificar a configuração do Next Fit Pay');
-    return { usesNfp: false, period: period.label };
-  } catch (error) {
-    noNfpMarkerError = error.message || 'Não foi possível consultar a configuração do Next Fit Pay.';
-  }
-
   const load = async (label, url) => {
     try {
       const response = await requestSupportApi(url);
@@ -999,7 +987,6 @@ async function getNextfitPaySummary(cadastroId) {
   return {
     usesNfp,
     period: period.label,
-    markerError: usesNfp === null ? noNfpMarkerError : '',
     metrics
   };
 }

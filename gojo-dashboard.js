@@ -743,7 +743,6 @@ function renderNextfitPaySummary(result) {
   if (result.usesNfp !== true) {
     usage.textContent = 'Não verificado';
     const details = [
-      result.markerError,
       ...Object.values(result.metrics || {}).map(metric => metric.error)
     ].filter(Boolean);
     error.textContent = details.length
@@ -2053,10 +2052,6 @@ document.getElementById('change-client').addEventListener('click', () => {
 
 document.getElementById('reload-indicators').addEventListener('click', () => {
   loadBusinessIndicators();
-});
-
-document.getElementById('reload-nextfit-pay').addEventListener('click', () => {
-  loadNextfitPaySummary();
 });
 
 document.getElementById('reload-sdr').addEventListener('click', () => {

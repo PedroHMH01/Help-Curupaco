@@ -24,7 +24,7 @@ namespace HelpGojo.Updater
             "Help Gojo Updater");
         private static readonly string InstalledExecutable = Path.Combine(
             InstallDirectory,
-            "HelpGojoUpdater.exe");
+            "HelpGojo-Updater.exe");
 
         [STAThread]
         private static void Main()
@@ -156,11 +156,15 @@ namespace HelpGojo.Updater
             var openFolderMenuItem = new ToolStripMenuItem("Abrir pasta do Help Gojo");
             openFolderMenuItem.Click += delegate { OpenDestinationFolder(); };
 
+            var openChromeExtensionsMenuItem = new ToolStripMenuItem("Abrir extensões do Chrome");
+            openChromeExtensionsMenuItem.Click += delegate { OpenChromeExtensions(); };
+
             var exitMenuItem = new ToolStripMenuItem("Sair");
             exitMenuItem.Click += delegate { ExitThread(); };
 
             var menu = new ContextMenuStrip();
             menu.Items.Add(_checkMenuItem);
+            menu.Items.Add(openChromeExtensionsMenuItem);
             menu.Items.Add(openFolderMenuItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(exitMenuItem);
@@ -225,6 +229,75 @@ namespace HelpGojo.Updater
             {
                 ShowNotification("Não foi possível abrir a pasta: " + exception.Message, ToolTipIcon.Error);
             }
+        }
+
+        private void OpenChromeExtensions()
+        {
+            try
+            {
+                string chromeExecutable = FindChromeExecutable();
+                if (chromeExecutable == null)
+                {
+                    throw new FileNotFoundException("O Google Chrome não foi encontrado neste computador.");
+                }
+
+                var startInfo = new System.Diagnostics.ProcessStartInfo(
+                    chromeExecutable,
+                    "chrome://extensions/");
+                startInfo.UseShellExecute = false;
+                System.Diagnostics.Process.Start(startInfo);
+                ShowNotification(
+                    "Chrome aberto. Ative o Modo do desenvolvedor > Carregar sem compactação e selecione a pasta Help Gojo em Documentos.",
+                    ToolTipIcon.Info);
+            }
+            catch (Exception exception)
+            {
+                ShowNotification(
+                    "Não foi possível abrir as extensões do Chrome: " + exception.Message,
+                    ToolTipIcon.Error);
+            }
+        }
+
+        private static string FindChromeExecutable()
+        {
+            string[] candidates =
+            {
+                Registry.GetValue(
+                    @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe",
+                    string.Empty,
+                    null) as string,
+                Registry.GetValue(
+                    @"HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe",
+                    string.Empty,
+                    null) as string,
+                Registry.GetValue(
+                    @"HKEY_LOCAL_MACHINE\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe",
+                    string.Empty,
+                    null) as string,
+                Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                    "Google",
+                    "Chrome",
+                    "Application",
+                    "chrome.exe"),
+                Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+                    "Google",
+                    "Chrome",
+                    "Application",
+                    "chrome.exe"),
+                Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "Google",
+                    "Chrome",
+                    "Application",
+                    "chrome.exe")
+            };
+
+            return candidates
+                .Where(candidate => !string.IsNullOrWhiteSpace(candidate))
+                .Select(candidate => candidate.Trim().Trim('"'))
+                .FirstOrDefault(File.Exists);
         }
 
         private void ShowNotification(string message, ToolTipIcon icon)
