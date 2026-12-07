@@ -15,6 +15,61 @@ const OBSERVATION_PRESETS = {
 
 if (window.parent !== window) document.body.classList.add('embedded');
 
+const appHeader = document.querySelector('.app-header');
+if (window.parent !== window) {
+  let headerDrag = null;
+  const finishHeaderDrag = event => {
+    if (!headerDrag) return;
+    if (headerDrag.dragging) {
+      window.parent.postMessage({
+        type: 'help-gojo:panel:drag',
+        phase: 'end',
+        screenX: event.screenX,
+        screenY: event.screenY
+      }, WHATSAPP_ORIGIN);
+      appHeader.classList.remove('is-dragging');
+    }
+    headerDrag = null;
+  };
+
+  appHeader.addEventListener('pointerdown', event => {
+    if (!event.isPrimary || event.button !== 0) return;
+    headerDrag = {
+      pointerId: event.pointerId,
+      startX: event.screenX,
+      startY: event.screenY,
+      dragging: false
+    };
+  });
+  document.addEventListener('pointermove', event => {
+    if (!headerDrag || event.pointerId !== headerDrag.pointerId) return;
+    if (!headerDrag.dragging) {
+      if (Math.hypot(event.screenX - headerDrag.startX, event.screenY - headerDrag.startY) < 4) return;
+      headerDrag.dragging = true;
+      appHeader.setPointerCapture(event.pointerId);
+      appHeader.classList.add('is-dragging');
+      window.parent.postMessage({
+        type: 'help-gojo:panel:drag',
+        phase: 'start',
+        startScreenX: headerDrag.startX,
+        startScreenY: headerDrag.startY,
+        screenX: event.screenX,
+        screenY: event.screenY
+      }, WHATSAPP_ORIGIN);
+    } else {
+      window.parent.postMessage({
+        type: 'help-gojo:panel:drag',
+        phase: 'move',
+        screenX: event.screenX,
+        screenY: event.screenY
+      }, WHATSAPP_ORIGIN);
+    }
+    event.preventDefault();
+  });
+  document.addEventListener('pointerup', finishHeaderDrag);
+  document.addEventListener('pointercancel', finishHeaderDrag);
+}
+
 const statusElement = document.getElementById('status');
 const loginView = document.getElementById('login-view');
 const workspaceView = document.getElementById('workspace-view');

@@ -1,24 +1,33 @@
 const GOJO_HOST_ID = 'help-gojo-whatsapp-host';
+const LAYOUT_STORAGE_KEY = 'helpGojoFloatingLayout';
 const GOJO_STYLE = `
   :host { all: initial; }
   .launcher {
     position: fixed; z-index: 2147483646; right: 24px; bottom: 88px;
-    width: 52px; height: 52px; border: 0; border-radius: 50%;
+    width: 60px; height: 60px; border: 0; border-radius: 50%;
     padding: 0; overflow: hidden; background: #fff; box-shadow: 0 4px 16px #21142c55;
-    cursor: pointer;
+    cursor: grab; touch-action: none;
   }
+  .launcher:active { cursor: grabbing; }
   .launcher img { display: block; width: 100%; height: 100%; object-fit: cover; }
   .panel {
-    position: fixed; z-index: 2147483647; right: 20px; bottom: 150px;
+    position: fixed; z-index: 2147483647; left: 0; top: 0;
+    box-sizing: border-box;
     width: min(520px, calc(100vw - 32px)); height: min(760px, calc(100vh - 180px));
-    min-height: 360px; overflow: hidden; border: 1px solid #e6deed;
+    min-width: min(320px, calc(100vw - 16px));
+    min-height: min(360px, calc(100vh - 16px)); overflow: hidden; border: 1px solid #e6deed;
     border-radius: 14px; background: #f5f2f8;
     box-shadow: 0 12px 40px #21142c45;
   }
   iframe { width: 100%; height: 100%; border: 0; background: #f5f2f8; }
+  .resize-handle {
+    position: absolute; z-index: 1; right: 0; bottom: 0;
+    width: 24px; height: 24px; cursor: nwse-resize; touch-action: none;
+    background: repeating-linear-gradient(135deg, transparent 0 5px, #806a8c88 5px 7px);
+  }
   @media (max-width: 560px) {
     .launcher { right: 14px; bottom: 76px; }
-    .panel { right: 8px; bottom: 136px; width: calc(100vw - 16px); height: calc(100vh - 154px); }
+    .panel { width: calc(100vw - 16px); height: calc(100vh - 154px); }
   }
 `;
 
@@ -26,6 +35,12 @@ let host;
 let shadow;
 let panel;
 let frame;
+let launcher;
+let launcherPositionSet = false;
+let panelSizeSet = false;
+let layoutReady = false;
+let titleDrag = null;
+let panelLeftOffset = null;
 let lastContextKey = '';
 let lastConversationId = '';
 let resolvedContextKey = '';
@@ -244,12 +259,207 @@ function openPanel() {
     setFrameContext({ ...context, phone });
   }
   panel.hidden = false;
+  positionPanelNearLauncher();
   shadow.querySelector('.launcher').setAttribute('aria-expanded', 'true');
 }
 
 function closePanel() {
   panel.hidden = true;
   shadow.querySelector('.launcher').setAttribute('aria-expanded', 'false');
+}
+
+function bounded(value, minimum, maximum) {
+  return Math.min(Math.max(value, minimum), Math.max(minimum, maximum));
+}
+
+function setLauncherPosition(left, top) {
+  const maxLeft = window.innerWidth - launcher.offsetWidth;
+  const maxTop = window.innerHeight - launcher.offsetHeight;
+  launcher.style.left = `${bounded(left, 0, maxLeft)}px`;
+  launcher.style.top = `${bounded(top, 0, maxTop)}px`;
+  launcher.style.right = 'auto';
+  launcher.style.bottom = 'auto';
+  launcherPositionSet = true;
+  positionPanelNearLauncher();
+}
+
+function setPanelSize(width, height) {
+  const inlineLeft = parseFloat(panel.style.left);
+  const panelLeft = Number.isFinite(inlineLeft) ? inlineLeft : 8;
+  const maxWidth = Math.max(0, window.innerWidth - Math.max(8, panelLeft) - 8);
+  const maxHeight = window.innerHeight - 16;
+  const minWidth = Math.min(320, maxWidth);
+  const minHeight = Math.min(360, maxHeight);
+  panel.style.minWidth = `${minWidth}px`;
+  panel.style.minHeight = `${minHeight}px`;
+  panel.style.width = `${bounded(width, minWidth, maxWidth)}px`;
+  panel.style.height = `${bounded(height, minHeight, maxHeight)}px`;
+  panelSizeSet = true;
+  positionPanelNearLauncher();
+}
+
+function positionPanelNearLauncher() {
+  if (!launcher || !panel) return;
+  const launcherRect = launcher.getBoundingClientRect();
+  const panelStyle = window.getComputedStyle(panel);
+  const panelWidth = panel.getBoundingClientRect().width || parseFloat(panelStyle.width);
+  const panelHeight = panel.getBoundingClientRect().height || parseFloat(panelStyle.height);
+  const gap = 10;
+  const spaceAbove = launcherRect.top - gap - 8;
+  const spaceBelow = window.innerHeight - launcherRect.bottom - gap - 8;
+  let top;
+
+  if (panelHeight <= spaceAbove) {
+    top = launcherRect.top - panelHeight - gap;
+  } else if (panelHeight <= spaceBelow) {
+    top = launcherRect.bottom + gap;
+  } else {
+    top = bounded(launcherRect.top - panelHeight - gap, 8, window.innerHeight - panelHeight - 8);
+  }
+
+  const preferredLeft = Number.isFinite(panelLeftOffset)
+    ? launcherRect.left + panelLeftOffset
+    : launcherRect.right - panelWidth;
+  const left = bounded(preferredLeft, 8, window.innerWidth - panelWidth - 8);
+  panel.style.left = `${left}px`;
+  panel.style.top = `${top}px`;
+  panel.style.right = 'auto';
+  panel.style.bottom = 'auto';
+}
+
+async function restoreLayout() {
+  try {
+    const stored = await chrome.storage.local.get(LAYOUT_STORAGE_KEY);
+    const layout = stored[LAYOUT_STORAGE_KEY];
+    if (layout && Number.isFinite(layout.panelLeftOffset)) {
+      panelLeftOffset = layout.panelLeftOffset;
+    }
+    if (layout && Number.isFinite(layout.launcherLeft) && Number.isFinite(layout.launcherTop)) {
+      setLauncherPosition(layout.launcherLeft, layout.launcherTop);
+    }
+    if (
+      layout &&
+      Number.isFinite(layout.panelWidth) && layout.panelWidth > 0 &&
+      Number.isFinite(layout.panelHeight) && layout.panelHeight > 0
+    ) {
+      setPanelSize(layout.panelWidth, layout.panelHeight);
+    }
+  } catch (error) {
+    console.warn('Help Gojo não conseguiu restaurar o layout salvo.', error);
+  } finally {
+    layoutReady = true;
+    positionPanelNearLauncher();
+  }
+}
+
+async function saveLayout() {
+  const layout = {};
+  if (launcherPositionSet) {
+    const rect = launcher.getBoundingClientRect();
+    layout.launcherLeft = rect.left;
+    layout.launcherTop = rect.top;
+  }
+  if (panelSizeSet) {
+    const rect = panel.getBoundingClientRect();
+    layout.panelWidth = rect.width;
+    layout.panelHeight = rect.height;
+  }
+  if (Number.isFinite(panelLeftOffset)) {
+    layout.panelLeftOffset = panelLeftOffset;
+  }
+  try {
+    await chrome.storage.local.set({ [LAYOUT_STORAGE_KEY]: layout });
+  } catch (error) {
+    console.warn('Help Gojo não conseguiu salvar o layout.', error);
+  }
+}
+
+function enableLauncherDragging() {
+  let pointerStart;
+  let launcherStart;
+  let moved = false;
+  let suppressNextClick = false;
+
+  launcher.addEventListener('pointerdown', event => {
+    if (!layoutReady || event.button !== 0) return;
+    pointerStart = { x: event.clientX, y: event.clientY };
+    const rect = launcher.getBoundingClientRect();
+    launcherStart = { x: rect.left, y: rect.top };
+    moved = false;
+    launcher.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  });
+  launcher.addEventListener('pointermove', event => {
+    if (!pointerStart) return;
+    const deltaX = event.clientX - pointerStart.x;
+    const deltaY = event.clientY - pointerStart.y;
+    if (!moved && Math.hypot(deltaX, deltaY) < 4) return;
+    moved = true;
+    setLauncherPosition(launcherStart.x + deltaX, launcherStart.y + deltaY);
+  });
+  const finishDragging = event => {
+    if (moved) {
+      suppressNextClick = event.type === 'pointerup';
+      saveLayout();
+    }
+    pointerStart = null;
+  };
+  launcher.addEventListener('pointerup', finishDragging);
+  launcher.addEventListener('pointercancel', finishDragging);
+  launcher.addEventListener('click', event => {
+    if (suppressNextClick) {
+      suppressNextClick = false;
+      event.preventDefault();
+      return;
+    }
+    panel.hidden ? openPanel() : closePanel();
+  });
+}
+
+function enablePanelResizing(handle) {
+  let pointerStart;
+  let sizeStart;
+
+  handle.addEventListener('pointerdown', event => {
+    if (!layoutReady || event.button !== 0) return;
+    const rect = panel.getBoundingClientRect();
+    const launcherRect = launcher.getBoundingClientRect();
+    panelLeftOffset = rect.left - launcherRect.left;
+    pointerStart = { x: event.clientX, y: event.clientY };
+    sizeStart = { width: rect.width, height: rect.height };
+    handle.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  });
+  handle.addEventListener('pointermove', event => {
+    if (!pointerStart) return;
+    setPanelSize(
+      sizeStart.width + event.clientX - pointerStart.x,
+      sizeStart.height + event.clientY - pointerStart.y
+    );
+  });
+  const finishResizing = () => {
+    if (!pointerStart) return;
+    pointerStart = null;
+    saveLayout();
+  };
+  handle.addEventListener('pointerup', finishResizing);
+  handle.addEventListener('pointercancel', finishResizing);
+}
+
+function keepLayoutInViewport() {
+  if (launcherPositionSet) {
+    const rect = launcher.getBoundingClientRect();
+    setLauncherPosition(rect.left, rect.top);
+  }
+  if (panelSizeSet) {
+    const rect = panel.getBoundingClientRect();
+    setPanelSize(
+      parseFloat(panel.style.width) || rect.width,
+      parseFloat(panel.style.height) || rect.height
+    );
+    saveLayout();
+  }
+  positionPanelNearLauncher();
 }
 
 function ensurePanel() {
@@ -259,7 +469,7 @@ function ensurePanel() {
   shadow = host.attachShadow({ mode: 'closed' });
   const style = document.createElement('style');
   style.textContent = GOJO_STYLE;
-  const launcher = document.createElement('button');
+  launcher = document.createElement('button');
   launcher.type = 'button';
   launcher.className = 'launcher';
   const launcherIcon = document.createElement('img');
@@ -275,6 +485,10 @@ function ensurePanel() {
   const label = document.createElement('span');
   label.hidden = true;
   label.textContent = 'Help Gojo';
+  const resizeHandle = document.createElement('div');
+  resizeHandle.className = 'resize-handle';
+  resizeHandle.setAttribute('role', 'separator');
+  resizeHandle.setAttribute('aria-label', 'Redimensionar painel do Help Gojo');
   frame = document.createElement('iframe');
   frame.title = 'Help Gojo — dados do cliente';
   frame.addEventListener('load', () => {
@@ -285,10 +499,12 @@ function ensurePanel() {
         (context.conversationId === resolvedContextConversationId ? resolvedContextPhone : '')
     });
   });
-  panel.append(label, frame);
-  launcher.addEventListener('click', () => panel.hidden ? openPanel() : closePanel());
+  panel.append(label, frame, resizeHandle);
+  enableLauncherDragging();
+  enablePanelResizing(resizeHandle);
   shadow.append(style, launcher, panel);
   document.documentElement.appendChild(host);
+  restoreLayout();
 }
 
 function scheduleContextSync() {
@@ -356,11 +572,41 @@ window.addEventListener('message', event => {
   if (
     event.source !== frame?.contentWindow ||
     event.origin !== new URL(extensionUrl()).origin ||
-    event.data?.type !== 'help-gojo:panel:close'
-  ) {
+    !event.data ||
+    typeof event.data !== 'object'
+  ) return;
+
+  if (event.data?.type === 'help-gojo:panel:close') {
+    closePanel();
     return;
   }
-  closePanel();
+  if (event.data?.type !== 'help-gojo:panel:drag') return;
+
+  const { phase, screenX, screenY } = event.data;
+  if (!Number.isFinite(screenX) || !Number.isFinite(screenY)) return;
+  if (phase === 'start') {
+    if (
+      !Number.isFinite(event.data.startScreenX) ||
+      !Number.isFinite(event.data.startScreenY)
+    ) return;
+    const rect = launcher.getBoundingClientRect();
+    titleDrag = {
+      screenX: event.data.startScreenX,
+      screenY: event.data.startScreenY,
+      left: rect.left,
+      top: rect.top
+    };
+  }
+  if (!titleDrag || !['start', 'move', 'end'].includes(phase)) return;
+
+  setLauncherPosition(
+    titleDrag.left + screenX - titleDrag.screenX,
+    titleDrag.top + screenY - titleDrag.screenY
+  );
+  if (phase === 'end') {
+    titleDrag = null;
+    saveLayout();
+  }
 });
 
 const observer = new MutationObserver(scheduleContextSync);
@@ -373,5 +619,6 @@ observer.observe(document.documentElement, {
 });
 window.addEventListener('popstate', scheduleContextSync);
 window.addEventListener('hashchange', scheduleContextSync);
+window.addEventListener('resize', keepLayoutInViewport);
 ensurePanel();
 scheduleContextSync();

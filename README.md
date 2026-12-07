@@ -4,7 +4,7 @@ Extensão para consultar informações de cadastro e faturas recentes da Next Fi
 
 ## Recursos
 
-- Botão flutuante **HG** no WhatsApp Web para abrir o painel.
+- Botão flutuante **HG**, com posição ajustável por arraste; o painel acompanha o ícone e também pode ser movido pelo cabeçalho, redimensionado e ter as preferências salvas localmente no navegador.
 - Alternância entre tema claro e escuro, com preferência salva no navegador.
 - Aba **Agenda** com autenticação Google e visualização diária das agendas disponíveis. Eventos com os campos `Agendado por ::` e `Link Hubspot ::` mostram essas informações; ao clicar em **Abrir no HubSpot**, o registro é aberto normalmente em uma nova aba.
 - Aba **CSM** com busca de cadastro por telefone ou e-mail, links para o Painel ADM e o sistema web acima do resumo, nome da tabela de preço atual no cabeçalho e visualização de data de fidelidade, próxima fatura, proprietários, contratos e observações.

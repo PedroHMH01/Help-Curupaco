@@ -66,6 +66,8 @@ body.embedded { width: auto; min-width: 0; }
 .app { min-height: 100vh; padding: 16px; }
 .app-header, .section-heading, .search-row { display: flex; align-items: center; gap: 12px; }
 .app-header { margin-bottom: 14px; }
+body.embedded .app-header { cursor: grab; touch-action: none; user-select: none; }
+body.embedded .app-header.is-dragging { cursor: grabbing; }
 .view-tabs { display: flex; gap: 8px; margin-bottom: 12px; padding: 4px; border-radius: 9px; background: var(--surface-tabs); }
 .view-tab { flex: 1; color: var(--accent-text); background: transparent; }
 .view-tab[aria-selected="true"] { color: #fff; background: var(--accent); }
