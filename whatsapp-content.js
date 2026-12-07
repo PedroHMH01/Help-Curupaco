@@ -20,11 +20,25 @@ const GOJO_STYLE = `
     box-shadow: 0 12px 40px #21142c45;
   }
   iframe { width: 100%; height: 100%; border: 0; background: #f5f2f8; }
-  .resize-handle {
-    position: absolute; z-index: 1; right: 0; bottom: 0;
-    width: 24px; height: 24px; cursor: nwse-resize; touch-action: none;
+  .resize-handle { position: absolute; z-index: 2; touch-action: none; }
+  .resize-n, .resize-s { left: 12px; right: 12px; height: 8px; cursor: ns-resize; }
+  .resize-n { top: 0; }
+  .resize-s { bottom: 0; }
+  .resize-e, .resize-w { top: 12px; bottom: 12px; width: 8px; cursor: ew-resize; }
+  .resize-e { right: 0; }
+  .resize-w { left: 0; }
+  .resize-ne, .resize-nw, .resize-se, .resize-sw {
+    width: 16px; height: 16px;
+  }
+  .resize-ne, .resize-sw { cursor: nesw-resize; }
+  .resize-nw, .resize-se { cursor: nwse-resize; }
+  .resize-ne { top: 0; right: 0; }
+  .resize-nw { top: 0; left: 0; }
+  .resize-se {
+    right: 0; bottom: 0;
     background: repeating-linear-gradient(135deg, transparent 0 5px, #806a8c88 5px 7px);
   }
+  .resize-sw { bottom: 0; left: 0; }
   @media (max-width: 560px) {
     .launcher { right: 14px; bottom: 76px; }
     .panel { width: calc(100vw - 16px); height: calc(100vh - 154px); }
@@ -416,34 +430,72 @@ function enableLauncherDragging() {
   });
 }
 
-function enablePanelResizing(handle) {
-  let pointerStart;
-  let sizeStart;
+function enablePanelResizing(handles) {
+  for (const handle of handles) {
+    let pointerStart;
+    let sizeStart;
+    const edge = handle.dataset.edge;
 
-  handle.addEventListener('pointerdown', event => {
-    if (!layoutReady || event.button !== 0) return;
-    const rect = panel.getBoundingClientRect();
-    const launcherRect = launcher.getBoundingClientRect();
-    panelLeftOffset = rect.left - launcherRect.left;
-    pointerStart = { x: event.clientX, y: event.clientY };
-    sizeStart = { width: rect.width, height: rect.height };
-    handle.setPointerCapture(event.pointerId);
-    event.preventDefault();
-  });
-  handle.addEventListener('pointermove', event => {
-    if (!pointerStart) return;
-    setPanelSize(
-      sizeStart.width + event.clientX - pointerStart.x,
-      sizeStart.height + event.clientY - pointerStart.y
-    );
-  });
-  const finishResizing = () => {
-    if (!pointerStart) return;
-    pointerStart = null;
-    saveLayout();
-  };
-  handle.addEventListener('pointerup', finishResizing);
-  handle.addEventListener('pointercancel', finishResizing);
+    handle.addEventListener('pointerdown', event => {
+      if (!layoutReady || event.button !== 0) return;
+      const rect = panel.getBoundingClientRect();
+      pointerStart = { x: event.clientX, y: event.clientY };
+      sizeStart = {
+        left: rect.left,
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+        width: rect.width,
+        height: rect.height
+      };
+      handle.setPointerCapture(event.pointerId);
+      event.preventDefault();
+    });
+    handle.addEventListener('pointermove', event => {
+      if (!pointerStart) return;
+      const deltaX = event.clientX - pointerStart.x;
+      const deltaY = event.clientY - pointerStart.y;
+      const minWidth = Math.min(320, Math.max(0, window.innerWidth - 16));
+      const minHeight = Math.min(360, Math.max(0, window.innerHeight - 16));
+      const viewportMaxWidth = Math.max(0, window.innerWidth - 16);
+      const viewportMaxHeight = Math.max(0, window.innerHeight - 16);
+      let { left, top, width, height } = sizeStart;
+
+      if (edge.includes('w')) {
+        const maxWidth = Math.min(viewportMaxWidth, sizeStart.right - 8);
+        width = bounded(sizeStart.width - deltaX, minWidth, maxWidth);
+        left = sizeStart.right - width;
+      } else if (edge.includes('e')) {
+        const maxWidth = Math.min(viewportMaxWidth, window.innerWidth - 8 - sizeStart.left);
+        width = bounded(sizeStart.width + deltaX, minWidth, maxWidth);
+      }
+
+      if (edge.includes('n')) {
+        const maxHeight = Math.min(viewportMaxHeight, sizeStart.bottom - 8);
+        height = bounded(sizeStart.height - deltaY, minHeight, maxHeight);
+        top = sizeStart.bottom - height;
+      } else if (edge.includes('s')) {
+        const maxHeight = Math.min(viewportMaxHeight, window.innerHeight - 8 - sizeStart.top);
+        height = bounded(sizeStart.height + deltaY, minHeight, maxHeight);
+      }
+
+      panel.style.left = `${left}px`;
+      panel.style.top = `${top}px`;
+      panel.style.width = `${width}px`;
+      panel.style.height = `${height}px`;
+      panelSizeSet = true;
+    });
+    const finishResizing = () => {
+      if (!pointerStart) return;
+      pointerStart = null;
+      const rect = panel.getBoundingClientRect();
+      const launcherRect = launcher.getBoundingClientRect();
+      panelLeftOffset = rect.left - launcherRect.left;
+      saveLayout();
+    };
+    handle.addEventListener('pointerup', finishResizing);
+    handle.addEventListener('pointercancel', finishResizing);
+  }
 }
 
 function keepLayoutInViewport() {
@@ -485,10 +537,23 @@ function ensurePanel() {
   const label = document.createElement('span');
   label.hidden = true;
   label.textContent = 'Help Gojo';
-  const resizeHandle = document.createElement('div');
-  resizeHandle.className = 'resize-handle';
-  resizeHandle.setAttribute('role', 'separator');
-  resizeHandle.setAttribute('aria-label', 'Redimensionar painel do Help Gojo');
+  const resizeHandles = [
+    ['n', 'pelo topo'],
+    ['ne', 'pelo canto superior direito'],
+    ['e', 'pela borda direita'],
+    ['se', 'pelo canto inferior direito'],
+    ['s', 'pela borda inferior'],
+    ['sw', 'pelo canto inferior esquerdo'],
+    ['w', 'pela borda esquerda'],
+    ['nw', 'pelo canto superior esquerdo']
+  ].map(([edge, labelText]) => {
+    const handle = document.createElement('div');
+    handle.className = `resize-handle resize-${edge}`;
+    handle.dataset.edge = edge;
+    handle.setAttribute('role', 'separator');
+    handle.setAttribute('aria-label', `Redimensionar painel ${labelText}`);
+    return handle;
+  });
   frame = document.createElement('iframe');
   frame.title = 'Help Gojo — dados do cliente';
   frame.addEventListener('load', () => {
@@ -499,9 +564,9 @@ function ensurePanel() {
         (context.conversationId === resolvedContextConversationId ? resolvedContextPhone : '')
     });
   });
-  panel.append(label, frame, resizeHandle);
+  panel.append(label, frame, ...resizeHandles);
   enableLauncherDragging();
-  enablePanelResizing(resizeHandle);
+  enablePanelResizing(resizeHandles);
   shadow.append(style, launcher, panel);
   document.documentElement.appendChild(host);
   restoreLayout();
