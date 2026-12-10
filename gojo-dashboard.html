@@ -144,7 +144,7 @@
               <option value="">Carregando…</option>
             </select>
             <label for="observation-text">Texto</label>
-            <textarea id="observation-text" rows="5" maxlength="3000" required>📈 EXPANSÃO CS - @contatoiniciado</textarea>
+            <textarea id="observation-text" rows="5" maxlength="3000" required>📈EXPANSÃO CS - @contatoiniciado</textarea>
             <button class="primary" type="submit">Registrar observação</button>
           </form>
       </section>
@@ -207,10 +207,34 @@
       <section class="sdr-card">
         <h3>Proprietário</h3>
         <div id="sdr-owners" class="sdr-records"></div>
+        <div class="system-access">
+          <a id="sdr-access-admin" class="primary" target="_blank" rel="noopener noreferrer" hidden>Painel ADM</a>
+          <button id="sdr-access-system" class="primary" type="button" disabled>Sistema web</button>
+        </div>
+        <p id="sdr-access-status" class="status" role="status" aria-live="polite" hidden></p>
       </section>
       <section class="sdr-card">
         <h3>Contratos</h3>
         <div id="sdr-contracts" class="sdr-records"></div>
+      </section>
+      <section class="sdr-card observation-panel" aria-labelledby="sdr-observation-heading">
+        <div class="section-heading">
+          <div>
+            <h3 id="sdr-observation-heading">Nova observação</h3>
+            <p class="muted">Registre uma observação no cadastro da Next Fit.</p>
+          </div>
+          <button id="sdr-prepare-observation" class="secondary" type="button">Criar observação</button>
+        </div>
+        <p id="sdr-observation-status" class="status" role="status" aria-live="polite" hidden></p>
+        <form id="sdr-observation-form" class="form-grid" hidden>
+          <label for="sdr-observation-type">Tipo</label>
+          <select id="sdr-observation-type" disabled required>
+            <option value="">Carregando…</option>
+          </select>
+          <label for="sdr-observation-text">Texto</label>
+          <textarea id="sdr-observation-text" rows="5" maxlength="3000" required>📈EXPANSÃO CS - @contatoiniciado</textarea>
+          <button class="primary" type="submit">Registrar observação</button>
+        </form>
       </section>
       <section class="sdr-card">
         <h3>Observações</h3>

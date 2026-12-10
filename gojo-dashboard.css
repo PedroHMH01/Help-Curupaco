@@ -163,6 +163,9 @@ button:disabled { cursor: wait; opacity: .6; }
 .sdr-observation-preview { margin: 0; color: var(--text); font-size: 12px; font-weight: 650; white-space: pre-wrap; overflow-wrap: anywhere; }
 .sdr-observation-more { margin-top: 9px; }
 .sdr-observation-content { margin: 8px 0 0; font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sdr-observation-archive { display: grid; gap: 8px; padding: 9px; border: 1px solid var(--border-soft); border-radius: 7px; background: var(--surface-muted); }
+.sdr-observation-archive > summary { color: var(--accent-text); cursor: pointer; font-size: 12px; font-weight: 650; }
+.sdr-observation-archive .sdr-record { background: var(--surface); }
 .sdr-owner { display: grid; gap: 7px; padding: 10px; border: 1px solid var(--border-soft); border-radius: 7px; background: var(--surface-muted); }
 .sdr-owner p { margin: 0; font-size: 12px; overflow-wrap: anywhere; }
 .sdr-contract { display: grid; gap: 10px; }

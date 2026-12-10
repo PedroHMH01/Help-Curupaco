@@ -8,9 +8,8 @@ const GOOGLE_CALENDAR_ID_KEY = 'helpGojoGoogleCalendarId';
 const LAST_PANEL_TAB_KEY = 'helpGojoLastPanelTab';
 const THEME_KEY = 'helpGojoTheme';
 const OBSERVATION_PRESETS = {
-  Perda: '📈 EXPANSÃO CS - @expansaosemsucesso\n\nMotivo:',
-  Ganha: '📈 EXPANSÃO CS - @expansaofinalizada\n\nNecessidade do cliente:\n\nTroca de plano: [Plano anterior] → [Novo plano]',
-  'Contato inicial': '📈 EXPANSÃO CS - @contatoiniciado'
+  'Contato inicial': '📈EXPANSÃO CS - @contatoiniciado',
+  'Sem sucesso': '📈EXPANSÃO CS - @expansaosemsucesso'
 };
 
 if (window.parent !== window) document.body.classList.add('embedded');
@@ -870,11 +869,18 @@ function updateSelectedBase(base) {
   if (Number.isSafeInteger(cadastroId) && cadastroId > 0) {
     adminLink.href = `https://adm.nextfit.com.br/cliente/${cadastroId}/cliente-faturamento`;
     adminLink.hidden = false;
+    const sdrAdminLink = document.getElementById('sdr-access-admin');
+    sdrAdminLink.href = adminLink.href;
+    sdrAdminLink.hidden = false;
   } else {
     adminLink.removeAttribute('href');
     adminLink.hidden = true;
+    const sdrAdminLink = document.getElementById('sdr-access-admin');
+    sdrAdminLink.removeAttribute('href');
+    sdrAdminLink.hidden = true;
   }
   document.getElementById('access-system').disabled = false;
+  document.getElementById('sdr-access-system').disabled = false;
   document.getElementById('selected-name').textContent = apiName(normalizedBase);
   const priceTableName = displayApiValue(normalizedBase.TabelaPrecoNome);
   document.getElementById('selected-price-table').textContent = normalizedBase.TabelaPrecoNome
@@ -1109,47 +1115,70 @@ function renderSdrObservations(container, observations, errorMessage = '') {
     container.appendChild(empty);
     return;
   }
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const cutoff = new Date(today);
+  cutoff.setDate(1);
+  cutoff.setMonth(cutoff.getMonth() - 6);
+  cutoff.setDate(Math.min(today.getDate(), new Date(cutoff.getFullYear(), cutoff.getMonth() + 1, 0).getDate()));
+  const recent = [];
+  const older = [];
   for (const observation of observations) {
-    const text = sdrRecordValue(observation, ['Observacao'], ['observacao']);
-    const user = sdrRecordValue(
-      observation,
-      ['UsuarioCriacao.Nome'],
-      ['usuariocriacaonome', 'nomeusuariocriacao']
-    );
-    const date = sdrRecordValue(observation, ['DataCriacao'], ['datacriacao']);
-    const { firstParagraph, remainingText } = splitSdrObservationText(text);
-    const card = document.createElement('article');
-    card.className = 'sdr-record';
-    const preview = document.createElement('p');
-    preview.className = 'sdr-observation-preview';
-    preview.textContent = firstParagraph;
-    card.appendChild(preview);
-    const fields = document.createElement('dl');
-    fields.className = 'sdr-fields';
-    for (const [label, value] of [
-      ['Criado por', displayApiValue(user)],
-      ['Data de criação', date ? formatSdrDate(date) : 'Não informado']
-    ]) {
-      const fieldLabel = document.createElement('dt');
-      fieldLabel.textContent = label;
-      const fieldValue = document.createElement('dd');
-      fieldValue.textContent = value;
-      fields.append(fieldLabel, fieldValue);
-    }
-    card.appendChild(fields);
-    if (remainingText) {
-      const details = document.createElement('details');
-      details.className = 'sdr-observation-more';
-      const summary = document.createElement('summary');
-      summary.textContent = 'Ver restante da observação';
-      const remainder = document.createElement('p');
-      remainder.className = 'sdr-observation-content';
-      remainder.textContent = remainingText;
-      details.append(summary, remainder);
-      card.appendChild(details);
-    }
-    container.appendChild(card);
+    const date = parseSdrDate(sdrRecordValue(observation, ['DataCriacao'], ['datacriacao']));
+    (date && date < cutoff ? older : recent).push(observation);
   }
+  for (const observation of recent) renderSdrObservation(container, observation);
+  if (older.length) {
+    const archive = document.createElement('details');
+    archive.className = 'sdr-observation-archive';
+    const summary = document.createElement('summary');
+    summary.textContent = `Observações anteriores a 6 meses (${older.length})`;
+    archive.appendChild(summary);
+    for (const observation of older) renderSdrObservation(archive, observation);
+    container.appendChild(archive);
+  }
+}
+
+function renderSdrObservation(container, observation) {
+  const text = sdrRecordValue(observation, ['Observacao'], ['observacao']);
+  const user = sdrRecordValue(
+    observation,
+    ['UsuarioCriacao.Nome'],
+    ['usuariocriacaonome', 'nomeusuariocriacao']
+  );
+  const date = sdrRecordValue(observation, ['DataCriacao'], ['datacriacao']);
+  const { firstParagraph, remainingText } = splitSdrObservationText(text);
+  const card = document.createElement('article');
+  card.className = 'sdr-record';
+  const preview = document.createElement('p');
+  preview.className = 'sdr-observation-preview';
+  preview.textContent = firstParagraph;
+  card.appendChild(preview);
+  const fields = document.createElement('dl');
+  fields.className = 'sdr-fields';
+  for (const [label, value] of [
+    ['Criado por', displayApiValue(user)],
+    ['Data de criação', date ? formatSdrDate(date) : 'Não informado']
+  ]) {
+    const fieldLabel = document.createElement('dt');
+    fieldLabel.textContent = label;
+    const fieldValue = document.createElement('dd');
+    fieldValue.textContent = value;
+    fields.append(fieldLabel, fieldValue);
+  }
+  card.appendChild(fields);
+  if (remainingText) {
+    const details = document.createElement('details');
+    details.className = 'sdr-observation-more';
+    const summary = document.createElement('summary');
+    summary.textContent = 'Ver restante da observação';
+    const remainder = document.createElement('p');
+    remainder.className = 'sdr-observation-content';
+    remainder.textContent = remainingText;
+    details.append(summary, remainder);
+    card.appendChild(details);
+  }
+  container.appendChild(card);
 }
 
 function splitSdrObservationText(value) {
@@ -1269,6 +1298,12 @@ function renderSdrData(result) {
 
 function resetSdrView(message = '') {
   sdrRequestSequence += 1;
+  document.getElementById('sdr-access-admin').removeAttribute('href');
+  document.getElementById('sdr-access-admin').hidden = true;
+  document.getElementById('sdr-access-system').disabled = true;
+  const accessStatus = document.getElementById('sdr-access-status');
+  accessStatus.hidden = true;
+  accessStatus.textContent = '';
   document.getElementById('sdr-description').textContent = selectedBase?.Id
     ? `Cadastro ${selectedBase.Id}`
     : 'Selecione um cadastro para consultar os dados.';
@@ -1325,9 +1360,23 @@ function resetObservationForm() {
     new Option('Carregando…', '')
   );
   document.getElementById('observation-type').disabled = true;
+  const sdrPrepareButton = document.getElementById('sdr-prepare-observation');
+  sdrPrepareButton.disabled = false;
+  sdrPrepareButton.textContent = 'Criar observação';
+  const sdrForm = document.getElementById('sdr-observation-form');
+  sdrForm.hidden = true;
+  sdrForm.reset();
+  document.getElementById('sdr-observation-text').value = OBSERVATION_PRESETS['Contato inicial'];
+  document.getElementById('sdr-observation-type').replaceChildren(
+    new Option('Carregando…', '')
+  );
+  document.getElementById('sdr-observation-type').disabled = true;
   const status = document.getElementById('observation-status');
   status.hidden = true;
   status.textContent = '';
+  const sdrStatus = document.getElementById('sdr-observation-status');
+  sdrStatus.hidden = true;
+  sdrStatus.textContent = '';
 }
 
 function renderMatches(bases, statusHandler = showStatus) {
@@ -1373,7 +1422,10 @@ async function selectBase(base, statusHandler = showStatus) {
     `Cadastro ${base.Id} · Unidade ${base.CodigoUnidade}`;
   document.getElementById('access-admin').removeAttribute('href');
   document.getElementById('access-admin').hidden = true;
+  document.getElementById('sdr-access-admin').removeAttribute('href');
+  document.getElementById('sdr-access-admin').hidden = true;
   document.getElementById('access-system').disabled = true;
+  document.getElementById('sdr-access-system').disabled = true;
   document.getElementById('customer-metrics').replaceChildren();
   document.getElementById('summary-period').textContent = 'Carregando dados do cliente…';
   const priceStatus = document.getElementById('price-status');
@@ -1423,6 +1475,7 @@ async function selectBase(base, statusHandler = showStatus) {
   } finally {
     if (requestId === selectionSequence) {
       document.getElementById('access-system').disabled = false;
+      document.getElementById('sdr-access-system').disabled = false;
     }
   }
 }
@@ -2113,15 +2166,15 @@ document.getElementById('reload-sdr').addEventListener('click', () => {
   loadSdrData();
 });
 
-document.getElementById('prepare-observation').addEventListener('click', async event => {
-  const button = event.currentTarget;
+async function prepareObservation(button, form, typeSelect, observationText, status) {
   const cadastroId = selectedBase?.Id;
   if (!cadastroId) {
-    showStatus('Selecione um cadastro antes de criar uma observação.', 'error');
+    status.className = 'status error';
+    status.textContent = 'Selecione um cadastro antes de criar uma observação.';
+    status.hidden = false;
     return;
   }
   const requestId = ++observationRequestSequence;
-  const status = document.getElementById('observation-status');
   button.disabled = true;
   button.textContent = 'Carregando…';
   status.className = 'status';
@@ -2130,15 +2183,14 @@ document.getElementById('prepare-observation').addEventListener('click', async e
   try {
     const result = await send('observation:form', { cadastroId });
     if (requestId !== observationRequestSequence || Number(selectedBase?.Id) !== Number(cadastroId)) return;
-    const typeSelect = document.getElementById('observation-type');
     typeSelect.replaceChildren(...result.types.map(type => new Option(type, type)));
     typeSelect.value = result.types.includes('Contato inicial')
       ? 'Contato inicial'
       : result.types[0];
-    document.getElementById('observation-text').value = OBSERVATION_PRESETS[typeSelect.value];
+    observationText.value = OBSERVATION_PRESETS[typeSelect.value];
     typeSelect.disabled = false;
     observationReadyCadastroId = Number(cadastroId);
-    document.getElementById('observation-form').hidden = false;
+    form.hidden = false;
     status.hidden = true;
     status.textContent = '';
   } catch (error) {
@@ -2152,14 +2204,12 @@ document.getElementById('prepare-observation').addEventListener('click', async e
       button.textContent = 'Criar observação';
     }
   }
-});
+}
 
-document.getElementById('observation-form').addEventListener('submit', async event => {
+async function submitObservation(event, form, typeSelect, observationText, status) {
   event.preventDefault();
-  const form = event.currentTarget;
   const cadastroId = selectedBase?.Id;
   if (!cadastroId || observationReadyCadastroId !== Number(cadastroId)) {
-    const status = document.getElementById('observation-status');
     status.className = 'status error';
     status.textContent = 'Carregue novamente o tipo da observação para o cadastro selecionado.';
     status.hidden = false;
@@ -2167,20 +2217,20 @@ document.getElementById('observation-form').addEventListener('submit', async eve
   }
   const requestId = observationRequestSequence;
   const submitButton = form.querySelector('button[type="submit"]');
-  const status = document.getElementById('observation-status');
   setBusy(form, true, 'Registrando…');
   status.hidden = true;
   try {
     await send('observation:create', {
       cadastroId,
-      observation: document.getElementById('observation-text').value,
-      observationType: document.getElementById('observation-type').value
+      observation: observationText.value,
+      observationType: typeSelect.value
     });
     if (requestId !== observationRequestSequence || Number(selectedBase?.Id) !== Number(cadastroId)) return;
     resetObservationForm();
     status.className = 'status success';
     status.textContent = 'Observação registrada no cadastro da Next Fit.';
     status.hidden = false;
+    loadSdrData();
   } catch (error) {
     if (requestId !== observationRequestSequence) return;
     status.className = 'status error';
@@ -2190,17 +2240,28 @@ document.getElementById('observation-form').addEventListener('submit', async eve
     setBusy(form, false);
     submitButton.disabled = false;
   }
-});
+}
 
-document.getElementById('observation-type').addEventListener('change', event => {
-  const preset = OBSERVATION_PRESETS[event.currentTarget.value];
-  if (preset !== undefined) document.getElementById('observation-text').value = preset;
-});
+for (const prefix of ['', 'sdr-']) {
+  const form = document.getElementById(`${prefix}observation-form`);
+  const typeSelect = document.getElementById(`${prefix}observation-type`);
+  const observationText = document.getElementById(`${prefix}observation-text`);
+  const status = document.getElementById(`${prefix}observation-status`);
+  document.getElementById(`${prefix}prepare-observation`).addEventListener('click', event => {
+    prepareObservation(event.currentTarget, form, typeSelect, observationText, status);
+  });
+  form.addEventListener('submit', event => submitObservation(
+    event, form, typeSelect, observationText, status
+  ));
+  typeSelect.addEventListener('change', event => {
+    const preset = OBSERVATION_PRESETS[event.currentTarget.value];
+    if (preset !== undefined) observationText.value = preset;
+  });
+}
 
-document.getElementById('access-system').addEventListener('click', async event => {
-  const button = event.currentTarget;
+async function openSystemAccess(button, notify) {
   if (!selectedBase?.Id) {
-    showStatus('Selecione um cadastro antes de acessar o sistema.', 'error');
+    notify('Selecione um cadastro antes de acessar o sistema.', 'error');
     return;
   }
   button.disabled = true;
@@ -2216,19 +2277,33 @@ document.getElementById('access-system').addEventListener('click', async event =
       await send('access:open');
     } catch (error) {
       const copiedText = copyError ? '' : ' O link foi copiado para a área de transferência.';
-      showStatus(`${error.message}${copiedText}`, 'error');
+      notify(`${error.message}${copiedText}`, 'error');
       return;
     }
     if (copyError) {
-      showStatus(`A janela anônima foi aberta, mas não foi possível copiar o link. Copie-o manualmente: ${access.url}`, 'error');
+      notify(`A janela anônima foi aberta, mas não foi possível copiar o link. Copie-o manualmente: ${access.url}`, 'error');
     } else {
-      showStatus('Acesso copiado e aberto em uma nova janela anônima.', 'success');
+      notify('Acesso copiado e aberto em uma nova janela anônima.', 'success');
     }
   } catch (error) {
-    showStatus(error.message, 'error');
+    notify(error.message, 'error');
   } finally {
     button.disabled = false;
   }
+}
+
+function showSdrAccessStatus(message, kind = '') {
+  const status = document.getElementById('sdr-access-status');
+  status.className = `status${kind ? ` ${kind}` : ''}`;
+  status.textContent = message;
+  status.hidden = false;
+}
+
+document.getElementById('access-system').addEventListener('click', event => {
+  openSystemAccess(event.currentTarget, showStatus);
+});
+document.getElementById('sdr-access-system').addEventListener('click', event => {
+  openSystemAccess(event.currentTarget, showSdrAccessStatus);
 });
 
 document.getElementById('reload-invoices').addEventListener('click', async event => {

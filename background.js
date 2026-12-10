@@ -124,7 +124,7 @@ async function requestObservationApi(message) {
 const NEXTFIT_SESSION_KEY = 'helpCurupacoNextfitSession';
 const NEXTFIT_SUPPORT_KEY = 'helpCurupacoNextfitSupport';
 const NEXTFIT_OBSERVATION_FORM_KEY = 'helpCurupacoNextfitObservationForm';
-const NEXTFIT_OBSERVATION_TYPES = Object.freeze({ Perda: 5, Ganha: 5, 'Contato inicial': 5 });
+const NEXTFIT_OBSERVATION_TYPES = Object.freeze({ 'Contato inicial': 5, 'Sem sucesso': 5 });
 const NEXTFIT_EMAIL_KEY = 'helpCurupacoNextfitAgentEmail';
 const NEXTFIT_ADM_API = 'https://apiadm.nextfit.com.br/api';
 const NEXTFIT_API = 'https://api.nextfit.com.br/api';
@@ -1040,7 +1040,7 @@ async function getNextfitNewObservationData(cadastroId) {
   const model = findObservationModel(data) || {
     Observacao: '',
     CodigoCadastro: id,
-    Tipo: NEXTFIT_OBSERVATION_TYPES.Perda
+    Tipo: NEXTFIT_OBSERVATION_TYPES['Sem sucesso']
   };
   await chrome.storage.session.set({
     [NEXTFIT_OBSERVATION_FORM_KEY]: {
